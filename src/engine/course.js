@@ -458,6 +458,16 @@ export function generateCourse(codeIn) {
     return h;
   }
 
+  // Height that park features and bumps add on top of the bare slope
+  // (the renderer draws contour lines on it so jumps read clearly).
+  function featureHeightAt(x, z) {
+    runCoords(x, z, rc);
+    const list = buckets[Math.floor(rc.s / BUCKET) - bucketBase];
+    let h = 0;
+    if (list) for (let i = 0; i < list.length; i++) h += featureHeight(list[i], rc.s, rc.d, rc.u, rc.w);
+    return h;
+  }
+
   function normalAt(x, z, out) {
     const e = 0.18;
     const hx = heightAt(x + e, z) - heightAt(x - e, z);
@@ -573,7 +583,7 @@ export function generateCourse(codeIn) {
     code, seed, name,
     startS, finishS, length: finishS - startS, sMin: S_MIN, sMax: S_MAX,
     segments: segs, sections, features, kickers, grindables, checkpoints,
-    heightAt, normalAt, runCoords: (x, z, out) => runCoords(x, z, out || { s: 0, d: 0, u: 0, w: 1, head: 0 }),
+    heightAt, normalAt, featureHeightAt, runCoords: (x, z, out) => runCoords(x, z, out || { s: 0, d: 0, u: 0, w: 1, head: 0 }),
     elevAt, centerX: cxAt, headingAt: (sv) => interp(headT, sv), halfWidthAt: (sv) => interp(wT, sv),
     gradeAtS: (sv) => interp(gradeT, sv),
     isGroomed: (x, z) => Math.abs(runCoords(x, z, rc).u) < 1.04,

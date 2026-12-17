@@ -1,0 +1,22 @@
+@font-face {
+  font-family: 'Shantell Sans';
+  src: url('../../fonts/ShantellSans.woff2') format('woff2');
+  font-weight: 300 800;
+  font-display: block;
+}
+:root {
+  --paper: #f2ead8;
+  --paper-2: #e9dfc8;
+  --ink: #1f2433;
+  --ink-soft: #4a5068;
+  --red: #d9472b;
+  --mustard: #e2a73b;
+  --teal: #2c8a84;
+  --blue: #2f53a0;
+  --pink: #d9718f;
+  --hand: 'Shantell Sans', 'Comic Sans MS', cursive;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: var(--paper); color: var(--ink); font-family: var(--hand); }
+canvas#view { position: fixed; inset: 0; display: block; outline: none; }
+#ui { position: fixed; inset: 0; pointer-events: none; }

@@ -1,0 +1,104 @@
+// Chase camera: follows the direction of travel (not the board, which spins),
+// lags a touch in the air so jumps feel big, and never dips into the snow.
+import * as THREE from 'three';
+
+const UP = new THREE.Vector3(0, 1, 0);
+
+export class ChaseCamera {
+  constructor(camera, course) {
+    this.cam = camera;
+    this.course = course;
+    this.heading = new THREE.Vector3(0, 0, 1);
+    this.pos = new THREE.Vector3();
+    this.vel = new THREE.Vector3();
+    this.look = new THREE.Vector3();
+    this.lookVel = new THREE.Vector3();
+    this.roll = 0;
+    this.fov = 64;
+    this.shake = 0;
+    this.groundY = 0;
+    this.init = false;
+    this.mode = 'chase';     // 'chase' | 'orbit' (menu) | 'crash'
+    this.orbitT = 0;
+    this._t = new THREE.Vector3(); this._d = new THREE.Vector3();
+  }
+
+  snap() { this.init = false; }
+
+  addShake(a) { this.shake = Math.min(1, this.shake + a); }
+
+  // target: { pos, vel, mode, speed, carving, edge, airHeight }
+  update(t, dt) {
+    const cam = this.cam;
+    const sp = Math.hypot(t.vel.x, t.vel.z);
+    if (this.mode === 'orbit') {
+      this.orbitT += dt * 0.06;
+      const r = 13;
+      const p = this._t.set(t.pos.x + Math.sin(this.orbitT) * r, t.pos.y + 4.5, t.pos.z + Math.cos(this.orbitT) * r - 2);
+      const gy = this.course.heightAt(p.x, p.z) + 2;
+      if (p.y < gy) p.y = gy;
+      cam.position.copy(p);
+      cam.up.copy(UP);
+      cam.lookAt(t.pos.x, t.pos.y + 0.6, t.pos.z);
+      cam.fov = 50; cam.updateProjectionMatrix();
+      this.init = false;
+      return;
+    }
+    // heading follows horizontal velocity; hold it when slow, in the air or crashing
+    if (sp > 1.5 && t.mode !== 'crash') {
+      const want = this._d.set(t.vel.x, 0, t.vel.z).normalize();
+      const k = 1 - Math.exp(-(t.mode === 'air' ? 1.2 : 3.2) * dt);
+      this.heading.lerp(want, k).normalize();
+    }
+    const dist = 3.5 + Math.min(sp, 25) * 0.04;
+    const height = 1.45 + Math.min(sp, 25) * 0.018;
+    const desired = this._t.copy(t.pos).addScaledVector(this.heading, -dist);
+    desired.y = t.pos.y + height;
+    if (t.mode === 'air') desired.y = t.pos.y + height - Math.min(1.2, t.airHeight * 0.25);
+    if (t.mode === 'crash') desired.y += 0.8;
+    const lookAt = this._d.copy(t.pos).addScaledVector(this.heading, 3.5);
+    lookAt.y = t.pos.y + 0.15 - Math.min(0.6, sp * 0.015);
+
+    if (!this.init) {
+      this.pos.copy(desired); this.vel.set(0, 0, 0); this.look.copy(lookAt); this.lookVel.set(0, 0, 0);
+      this.init = true;
+    }
+    // critically damped springs
+    const spring = (x, v, target, w) => {
+      const f = 1 + 2 * dt * w, oo = w * w, hoo = dt * oo, hhoo = dt * hoo;
+      const det = 1 / (f + hhoo);
+      const vx = (v.x + hoo * (target.x - x.x)) * det, vy = (v.y + hoo * (target.y - x.y)) * det, vz = (v.z + hoo * (target.z - x.z)) * det;
+      v.set(vx, vy, vz);
+      x.addScaledVector(v, dt);
+    };
+    // follow tightly on the ground; a little looser vertically
+    const w = t.mode === 'crash' ? 3 : 9;
+    const yTarget = desired.y;
+    desired.y = this.pos.y; // vertical handled separately
+    spring(this.pos, this.vel, desired, w);
+    const ky = 1 - Math.exp(-(t.mode === 'air' ? 3.2 : 7) * dt);
+    this.pos.y += (yTarget - this.pos.y) * ky;
+    spring(this.look, this.lookVel, lookAt, 12);
+
+    // keep clear of the snow (and trees don't matter: we're on the piste)
+    const gy = this.course.heightAt(this.pos.x, this.pos.z) + 0.9;
+    if (this.pos.y < gy) this.pos.y = gy;
+
+    // lean into carves a little
+    const rollT = -Math.max(-1, Math.min(1, t.edge / 1.0)) * 0.05 * (t.mode === 'ride' ? 1 : 0) * Math.min(1, sp / 10);
+    this.roll += (rollT - this.roll) * (1 - Math.exp(-4 * dt));
+
+    // shake
+    this.shake = Math.max(0, this.shake - dt * 2.2);
+    const sh = this.shake * this.shake * 0.12;
+    const time = performance.now() / 1000;
+    cam.position.copy(this.pos);
+    cam.position.x += Math.sin(time * 47) * sh; cam.position.y += Math.sin(time * 61 + 1) * sh;
+    cam.up.copy(UP);
+    cam.lookAt(this.look);
+    cam.rotateZ(this.roll);
+    const fovT = 58 + Math.min(1, sp / 28) * 12;
+    this.fov += (fovT - this.fov) * (1 - Math.exp(-2 * dt));
+    if (Math.abs(cam.fov - this.fov) > 0.01) { cam.fov = this.fov; cam.updateProjectionMatrix(); }
+  }
+}
