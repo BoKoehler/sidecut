@@ -15,12 +15,12 @@
 // integrates exactly. A small, tunable air-control torque is the one arcade assist.
 
 import { V3, Quat, clamp, lerp, smoothstep, approach, damp, sign, DEG } from './math.js';
-import { G, RIDER, SNOW, BOARD, LEGS, POP, AIR, LANDING, GRIND, REALISM } from './config.js';
+import { G, RIDER, SNOW, BOARD, LEGS, POP, AIR, LANDING, GRIND, REALISM, FEEL } from './config.js';
 import { PoseSolver } from './pose.js';
 import { Ragdoll } from './ragdoll.js';
 
 const UP = new V3(0, 1, 0);
-const tmpA = new V3(), tmpB = new V3(), tmpC = new V3(), tmpD = new V3();
+const tmpA = new V3(), tmpB = new V3(), tmpC = new V3(), tmpD = new V3(), tmpQ = new Quat();
 const qTmp = new Quat(), qTmp2 = new Quat();
 
 export const MODE = { RIDE: 'ride', AIR: 'air', GRIND: 'grind', CRASH: 'crash' };
@@ -47,6 +47,11 @@ export class Rider {
     this.bodyUp = new V3(0, 1, 0);
 
     this.edge = 0; this.legLen = LEGS.restRide; this.legRest = LEGS.restRide;
+    // The rider's weight shift (-1 heel .. +1 toe, in steering terms) is a body,
+    // not a switch: it follows the keys through a critically damped spring, so a
+    // tap leans a little and holding a key rolls you onto the edge over ~0.5 s.
+    this.lean = 0; this.leanVel = 0;
+    this.pivotYaw = 0;            // smoothed rider-driven yaw (skids, slashes, pivots)
     this.charge = 0; this.jumpHeld = false; this.spinPre = 0; this.flipPre = 0; this.rollPre = 0;
     this.coyote = 0;              // seconds since leaving the ground (late pop window)
     this.tuck = 0; this.fore = 0; this.twist = 0; this.armsOut = 0.3;
@@ -85,6 +90,7 @@ export class Rider {
     this.pos.copy(this.boardPos).addScaled(this.n, this.legLen);
     this.vel.copy(this.heading).scale(speed);
     this.edge = 0; this.charge = 0; this.spinPre = this.flipPre = this.rollPre = 0;
+    this.lean = 0; this.leanVel = 0; this.pivotYaw = 0;
     this.mode = MODE.RIDE; this.air = null; this.grind = null; this.grab = 0; this.grabAmt = 0;
     this.tuck = 0; this.fore = 0; this.twist = 0; this.wobble = 0; this.switchRiding = false;
     this.L.set(0, 0, 0); this.omega.set(0, 0, 0); this.wGround.set(0, 0, 0);
@@ -177,7 +183,13 @@ export class Rider {
 
     // --- rider inputs
     const jump = !!input.jump;
-    const steer = clamp(input.x || 0, -1, 1);
+    const steerKey = clamp(input.x || 0, -1, 1);
+    // weight shift: slower, smoother body moves at speed, quick feet when slow
+    const wL = lerp(FEEL.leanOmegaSlow, FEEL.leanOmegaFast, smoothstep(2, 14, speed));
+    const leanT = jump ? steerKey * 0.2 : steerKey;    // crouched, the arrows wind up a spin instead
+    this.leanVel += (wL * wL * (leanT - this.lean) - 2 * wL * this.leanVel) * dt;
+    this.lean = clamp(this.lean + this.leanVel * dt, -1.05, 1.05);
+    const steer = clamp(this.lean, -1, 1);
     const brake = !jump && (input.y || 0) < -0.3 ? -(input.y) : 0;
     const press = !jump && (input.y || 0) > 0.3 ? input.y : 0;
     const tuckIn = !!input.tuck && !jump && !brake;
@@ -186,7 +198,7 @@ export class Rider {
     if (jump) {
       this.charge = Math.min(1, this.charge + dt / POP.chargeTime);
       // winding up: arrows load rotation instead of steering
-      this.spinPre = approach(this.spinPre, steer, dt / AIR.windupTime);
+      this.spinPre = approach(this.spinPre, steerKey, dt / AIR.windupTime);
       this.flipPre = approach(this.flipPre, clamp(input.y || 0, -1, 1), dt / AIR.windupTime);
       this.rollPre = approach(this.rollPre, clamp(input.q || 0, -1, 1), dt / AIR.windupTime);
     } else {
@@ -198,7 +210,7 @@ export class Rider {
     this.jumpHeld = jump;
 
     this.legRest = jump ? LEGS.restCrouch : this.tuck > 0.5 ? LEGS.restTuck : LEGS.restRide;
-    const steerEff = jump ? steer * 0.2 : steer;
+    const steerEff = steer;
 
     // --- edge angle
     const maxEdge = BOARD.maxEdge * clamp(0.42 + speed / 15, 0.42, 1) * (1 - 0.35 * this.tuck);
@@ -210,7 +222,7 @@ export class Rider {
       const perp = tmpC.crossVectors(n, vdir);
       if (perp.dot(f) < 0) perp.scale(-1);
       const err = Math.atan2(tmpD.crossVectors(f, perp).dot(n), f.dot(perp));
-      slashYaw = clamp(err * 7, -4.5, 4.5) * brake;
+      slashYaw = clamp(err * 5, -FEEL.slashRate, FEEL.slashRate) * brake;
       edgeTarget = Math.abs(vLat) > 0.6 ? -sign(vLat) * 18 * DEG * brake : 0;
     }
     // Sliding sideways? A real rider keeps the downhill (leading) edge up; only
@@ -271,7 +283,11 @@ export class Rider {
       const k = 3.2 * (1 - 0.8 * engage) * (1 - 0.6 * Math.min(1, Math.abs(steerEff)));
       alignYaw = slip * k * (vLong >= 0 ? 1 : -1);
     }
-    const yaw = yawCarve * gripRatio - steerEff * BOARD.pivotRate * pivotFactor + slashYaw + alignYaw;
+    // the board and rider have rotational inertia: rider-driven yaw builds up
+    // and dies away instead of snapping (carving yaw comes from the arc itself)
+    const pivotT = -steerEff * BOARD.pivotRate * pivotFactor + slashYaw + alignYaw;
+    this.pivotYaw += (pivotT - this.pivotYaw) * damp(FEEL.yawResponse, dt);
+    const yaw = yawCarve * gripRatio + this.pivotYaw;
 
     // --- longitudinal friction, drag, skating
     const mu = this.groomed ? SNOW.muGroomed : SNOW.muPowder;
@@ -303,9 +319,9 @@ export class Rider {
     // body leans with the net force: snow reaction + centripetal (balance)
     const ac = tmpC.crossVectors(n, vt).scale(yaw);
     const lean = tmpD.copy(n).scale(gN).add(ac).normalize();
-    this.bodyUp.x += (lean.x - this.bodyUp.x) * damp(14, dt);
-    this.bodyUp.y += (lean.y - this.bodyUp.y) * damp(14, dt);
-    this.bodyUp.z += (lean.z - this.bodyUp.z) * damp(14, dt);
+    this.bodyUp.x += (lean.x - this.bodyUp.x) * damp(9, dt);
+    this.bodyUp.y += (lean.y - this.bodyUp.y) * damp(9, dt);
+    this.bodyUp.z += (lean.z - this.bodyUp.z) * damp(9, dt);
     this.bodyUp.normalize();
 
     this.updateBoardQuat(press);
@@ -517,8 +533,9 @@ export class Rider {
     this.angularVelocity(this.omega);
 
     // spotting the landing: if you're nearly lined up, settle into it (assist)
+    // (holding a spin still gets the board levelled; flip/roll keys switch it off)
     let assist = null;
-    if (rz.autoLevel > 0 && !ix && !iy && !iq && this.vel.y < 0) assist = this.landingAssist(dt);
+    if (rz.autoLevel > 0 && !iy && !iq && this.vel.y < 0) assist = this.landingAssist(dt, !ix);
     this.q.integrate(this.omega, dt);
     if (assist) this.q.integrate(assist, dt);
 
@@ -556,7 +573,7 @@ export class Rider {
 
   // Gentle corrective rotation toward the nearest landable orientation once
   // the landing is close. Scaled by realism; never does more than ~70 degrees.
-  landingAssist(dt) {
+  landingAssist(dt, yawToo = true) {
     const c = this.course;
     // time to impact estimate
     const hAbove = this.boardPos.y - c.heightAt(this.boardPos.x + this.vel.x * 0.2, this.boardPos.z + this.vel.z * 0.2);
@@ -571,11 +588,11 @@ export class Rider {
     const want = vt.dot(fz) >= 0 ? vt : vt.clone().scale(-1);
     const tilt = Math.acos(clamp(by.dot(n), -1, 1));
     const yawErr = Math.atan2(new V3().crossVectors(fz, want).dot(n), fz.dot(want));
-    if (tilt > 70 * DEG || Math.abs(yawErr) > 70 * DEG) return null;
+    if (tilt > 70 * DEG) return null;
     const axTilt = new V3().crossVectors(by, n);
     const out = new V3();
     if (axTilt.lenSq() > 1e-8) out.addScaled(axTilt.normalize(), tilt * 5 * this.rz.autoLevel);
-    out.addScaled(n, yawErr * 4 * this.rz.autoLevel);
+    if (yawToo && Math.abs(yawErr) < 70 * DEG) out.addScaled(n, yawErr * 4 * this.rz.autoLevel);
     return out;
   }
 
@@ -632,6 +649,9 @@ export class Rider {
   }
 
   // ------------------------------------------------------------ rails & boxes
+  // Jibs are polylines (kinked rails have 2-3 straight pieces). You lock on
+  // when the board meets a piece moving along it, close enough sideways and
+  // not still rising past it.
   tryGrind() {
     const c = this.course;
     if (!c.grindables.length) return false;
@@ -639,59 +659,65 @@ export class Rider {
     for (const g of c.grindables) {
       if (B.z < g.a.z - 2 || B.z > g.b.z + 2) continue;
       if (this.grindCool && this.grindCool.id === g.id) continue;   // just came off this one
-      const ab = tmpA.set(g.b.x - g.a.x, g.b.y - g.a.y, g.b.z - g.a.z);
-      const len = ab.len();
-      const dir = ab.scale(1 / len);
-      const t = ((B.x - g.a.x) * dir.x + (B.y - g.a.y) * dir.y + (B.z - g.a.z) * dir.z) / len;
-      if (t < 0 || t > 0.96) continue;
-      const px = g.a.x + dir.x * t * len, py = g.a.y + dir.y * t * len, pz = g.a.z + dir.z * t * len;
-      const lat = Math.hypot(B.x - px, B.z - pz);
-      const dy = B.y - py;
-      const snap = g.kind === 'rail' ? GRIND.snapRail : GRIND.snapBox;
-      if (lat > snap || dy < -0.22 || dy > GRIND.heightTol) continue;
-      const along = this.vel.dot(dir);
-      if (along < 1.2) continue;
-      if (this.vel.y - dir.y * along > 1.5) continue;  // still rising past it
-      // board orientation relative to the bar decides the trick
-      const bz = tmpB.set(0, 0, 1).applyQuat(this.q);
-      const hz = Math.hypot(bz.x, bz.z) || 1;
-      const dot = (bz.x * dir.x + bz.z * dir.z) / (hz * Math.hypot(dir.x, dir.z));
-      const ang = Math.acos(clamp(Math.abs(dot), 0, 1));
-      let kind;
-      if (ang < 34 * DEG) kind = '50-50';
-      else if (ang > 52 * DEG) kind = 'boardslide';
-      else continue;
-      // if you arrive rotating hard or upside down, you don't stick it
-      const up = new V3(0, 1, 0).applyQuat(this.q);
-      if (up.y < 0.55) continue;
-      this.enterGrind(g, t, kind, dir.clone(), dot >= 0, along);
-      return true;
+      const snap = g.kind === 'rail' ? GRIND.snapRail + Math.max(0, g.width / 2 - 0.035) : GRIND.snapBox + Math.max(0, (g.width - 0.5) / 2);
+      for (let si = 0; si < g.pts.length - 1; si++) {
+        const p0 = g.pts[si], p1 = g.pts[si + 1], len = g.segLen[si];
+        const dir = tmpA.set(p1.x - p0.x, p1.y - p0.y, p1.z - p0.z).scale(1 / len);
+        const t = ((B.x - p0.x) * dir.x + (B.y - p0.y) * dir.y + (B.z - p0.z) * dir.z) / len;
+        if (t < 0 || t > (si === g.pts.length - 2 ? 0.96 : 1)) continue;
+        const px = p0.x + dir.x * t * len, py = p0.y + dir.y * t * len, pz = p0.z + dir.z * t * len;
+        const lat = Math.hypot(B.x - px, B.z - pz);
+        const dy = B.y - py;
+        if (lat > snap || dy < -0.22 || dy > GRIND.heightTol) continue;
+        const along = this.vel.dot(dir);
+        if (along < 1.2) continue;
+        if (this.vel.y - dir.y * along > 1.5) continue;  // still rising past it
+        // board orientation relative to the bar decides the trick
+        const bz = tmpB.set(0, 0, 1).applyQuat(this.q);
+        const hz = Math.hypot(bz.x, bz.z) || 1;
+        const dot = (bz.x * dir.x + bz.z * dir.z) / (hz * Math.hypot(dir.x, dir.z));
+        const ang = Math.acos(clamp(Math.abs(dot), 0, 1));
+        let kind;
+        if (ang < 34 * DEG) kind = '50-50';
+        else if (ang > 52 * DEG) kind = 'boardslide';
+        else continue;
+        // if you arrive rotating hard or upside down, you don't stick it
+        const up = new V3(0, 1, 0).applyQuat(this.q);
+        if (up.y < 0.55) continue;
+        this.enterGrind(g, si, t, kind, dir.clone(), dot >= 0, along);
+        return true;
+      }
     }
     return false;
   }
 
-  enterGrind(g, t, kind, dir, noseFirst, along) {
-    const wasAir = this.mode === MODE.AIR;
-    this.mode = MODE.GRIND;
-    this.grind = { g, t, kind, dir, noseFirst, speed: along, time: 0, balance: (this.rng() - 0.5) * 0.3, dist: 0, len: Math.hypot(g.b.x - g.a.x, g.b.y - g.a.y, g.b.z - g.a.z) };
-    // snap the board onto the bar
-    const side = new V3().crossVectors(UP, dir).normalize();
-    const along3 = new V3(dir.x, 0, dir.z).normalize();
+  // board basis on a bar piece: base square to the bar, nose along it (50-50)
+  // or across it (boardslide), always the way it was already pointing
+  grindQuat(gr, out) {
+    const d = gr.dir;
+    const by = new V3(0, 1, 0).addScaled(d, -d.y).normalize();
+    const side = new V3().crossVectors(UP, d).normalize();
     let bz;
-    if (kind === '50-50') bz = noseFirst ? along3.clone() : along3.clone().scale(-1);
+    if (gr.kind === '50-50') bz = gr.noseFirst ? d.clone() : d.clone().scale(-1);
     else {
-      bz = side.clone();
+      bz = side;
       const cur = new V3(0, 0, 1).applyQuat(this.q);
       if (cur.dot(bz) < 0) bz.scale(-1);
     }
-    const by = new V3(0, 1, 0);
     const bx = new V3().crossVectors(by, bz);
-    this.q.setFromBasis(bx, by, bz);
+    return out.setFromBasis(bx, by, bz);
+  }
+
+  enterGrind(g, seg, t, kind, dir, noseFirst, along) {
+    const wasAir = this.mode === MODE.AIR;
+    this.mode = MODE.GRIND;
+    this.grind = { g, seg, t, kind, dir, noseFirst, speed: along, time: 0, balance: (this.rng() - 0.5) * 0.3, dist: 0, len: g.segLen[seg], kinks: 0 };
+    this.grindQuat(this.grind, this.q);
     this.L.set(0, 0, 0); this.omega.set(0, 0, 0);
     this.edge = 0;
-    this.heading.copy(bz);
+    this.heading.set(0, 0, 1).applyQuat(this.q);
     this.switchRiding = kind === '50-50' ? !noseFirst : this.switchRiding;
-    this.events.push({ type: 'grindStart', kind, rail: g.kind, fromAir: wasAir, air: wasAir ? this.air : null });
+    this.events.push({ type: 'grindStart', kind, rail: g.kind, look: g.look, fromAir: wasAir, air: wasAir ? this.air : null });
     this.air = null;
   }
 
@@ -704,6 +730,17 @@ export class Rider {
     gr.speed += (gAlong - GRIND.friction * gNorm - 0.5 * RIDER.airDensity * RIDER.cdaUpright * gr.speed * gr.speed / this.m) * dt;
     gr.t += gr.speed * dt / gr.len;
     gr.dist += gr.speed * dt;
+    // over a kink onto the next piece: keep the speed that points along it
+    while (gr.t >= 1 && gr.seg < g.pts.length - 2) {
+      const over = (gr.t - 1) * gr.len;
+      gr.seg++;
+      const p0 = g.pts[gr.seg], p1 = g.pts[gr.seg + 1];
+      const nd = new V3(p1.x - p0.x, p1.y - p0.y, p1.z - p0.z).normalize();
+      gr.speed *= Math.max(0.6, nd.dot(gr.dir));
+      gr.dir.copy(nd); gr.len = g.segLen[gr.seg]; gr.t = over / gr.len;
+      gr.kinks++;
+      this.events.push({ type: 'grindKink' });
+    }
     // balance: an unstable lean you correct with A/D (realism sets how twitchy)
     const twitch = [1.6, 0.7, 0][this.realismIndex];
     gr.balance += (gr.balance * twitch + (this.rng() - 0.5) * 1.4 * twitch) * dt - clamp(input.x || 0, -1, 1) * 2.4 * dt;
@@ -714,8 +751,11 @@ export class Rider {
     this.twist = lerp(this.twist, gr.balance * 0.4, damp(8, dt));
     this.tuck = approach(this.tuck, 0, dt * 4);
 
-    const px = g.a.x + (g.b.x - g.a.x) * gr.t, py = g.a.y + (g.b.y - g.a.y) * gr.t, pz = g.a.z + (g.b.z - g.a.z) * gr.t;
-    this.boardPos.set(px, py + (g.kind === 'box' ? 0.0 : 0.02), pz);
+    const p0 = g.pts[gr.seg], p1 = g.pts[gr.seg + 1];
+    const px = p0.x + (p1.x - p0.x) * gr.t, py = p0.y + (p1.y - p0.y) * gr.t, pz = p0.z + (p1.z - p0.z) * gr.t;
+    this.boardPos.set(px, py + (g.kind === 'box' ? 0.0 : 0.02) + (g.look === 'tube' ? g.width / 2 - 0.035 : 0), pz);
+    // the board follows the bar's pitch (smoothly over kinks)
+    this.q.slerp(this.grindQuat(gr, tmpQ), damp(18, dt));
     const side = tmpA.crossVectors(UP, gr.dir).normalize();
     this.bodyUp.set(0, 1, 0).addScaled(side, gr.balance * 0.35).normalize();
     this.legLen = approach(this.legLen, LEGS.restRide - 0.04, dt * 3);
@@ -723,11 +763,11 @@ export class Rider {
     this.vel.copy(gr.dir).scale(gr.speed);
 
     const off = Math.abs(gr.balance) >= 1.2;
-    const end = gr.t >= 1 || gr.speed < 0.4;
+    const end = (gr.t >= 1 && gr.seg >= g.pts.length - 2) || gr.speed < 0.4;
     const popOff = this.jumpHeld && !input.jump;
     this.jumpHeld = !!input.jump;
     if (off || end || popOff) {
-      this.events.push({ type: 'grindEnd', kind: gr.kind, time: gr.time, dist: gr.dist, fell: off, popped: popOff, press: this.fore });
+      this.events.push({ type: 'grindEnd', kind: gr.kind, time: gr.time, dist: gr.dist, fell: off, popped: popOff, press: this.fore, kinks: gr.kinks, look: g.look });
       this.grind = null;
       this.grindCool = { id: g.id, t: 0.45 };
       this.mode = MODE.AIR;

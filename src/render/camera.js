@@ -50,7 +50,7 @@ export class ChaseCamera {
     // heading follows horizontal velocity; hold it when slow, in the air or crashing
     if (sp > 1.5 && t.mode !== 'crash') {
       const want = this._d.set(t.vel.x, 0, t.vel.z).normalize();
-      const k = 1 - Math.exp(-(t.mode === 'air' ? 1.2 : 3.2) * dt);
+      const k = 1 - Math.exp(-(t.mode === 'air' ? 0.9 : 2.1) * dt);   // slow swing: turns read as arcs, not snaps
       this.heading.lerp(want, k).normalize();
     }
     // in the air the camera hangs back and stays low, so the rider climbs the
@@ -58,8 +58,8 @@ export class ChaseCamera {
     const air = t.mode === 'air' ? Math.max(0, t.airHeight - 0.3) : 0;
     this.airAmt = (this.airAmt || 0) + (Math.min(air, 4) - (this.airAmt || 0)) * (1 - Math.exp(-(air > (this.airAmt || 0) ? 2.5 : 4) * dt));
     const A = this.airAmt;
-    const dist = 3.5 + Math.min(sp, 25) * 0.04 + A * 0.55;
-    const height = 1.45 + Math.min(sp, 25) * 0.018;
+    const dist = 3.9 + Math.min(sp, 25) * 0.055 + A * 0.55;
+    const height = 1.3 + Math.min(sp, 25) * 0.016;
     const desired = this._t.copy(t.pos).addScaledVector(this.heading, -dist);
     desired.y = t.pos.y + height - A * 0.62;
     if (t.mode === 'crash') desired.y += 0.8;
@@ -79,21 +79,21 @@ export class ChaseCamera {
       x.addScaledVector(v, dt);
     };
     // follow tightly on the ground; a little looser vertically
-    const w = t.mode === 'crash' ? 5 : 9;
+    const w = t.mode === 'crash' ? 5 : 6.2;
     const yTarget = desired.y;
     desired.y = this.pos.y; // vertical handled separately
     spring(this.pos, this.vel, desired, w);
-    const ky = 1 - Math.exp(-(t.mode === 'air' ? 3.2 : 7) * dt);
+    const ky = 1 - Math.exp(-(t.mode === 'air' ? 3.0 : 5.5) * dt);
     this.pos.y += (yTarget - this.pos.y) * ky;
-    spring(this.look, this.lookVel, lookAt, 12);
+    spring(this.look, this.lookVel, lookAt, 7.5);
 
     // keep clear of the snow (and trees don't matter: we're on the piste)
     const gy = this.course.heightAt(this.pos.x, this.pos.z) + 0.9;
     if (this.pos.y < gy) this.pos.y = gy;
 
     // lean into carves a little
-    const rollT = -Math.max(-1, Math.min(1, t.edge / 1.0)) * 0.05 * (t.mode === 'ride' ? 1 : 0) * Math.min(1, sp / 10);
-    this.roll += (rollT - this.roll) * (1 - Math.exp(-4 * dt));
+    const rollT = -Math.max(-1, Math.min(1, t.edge / 1.0)) * 0.075 * (t.mode === 'ride' ? 1 : 0) * Math.min(1, sp / 10);
+    this.roll += (rollT - this.roll) * (1 - Math.exp(-2.5 * dt));
 
     // shake
     this.shake = Math.max(0, this.shake - dt * 2.2);

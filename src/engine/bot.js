@@ -14,6 +14,7 @@ export class Bot {
     this.popKickers = popKickers; this.tricks = tricks; this.tuck = tuck;
     this.phase = rng() * 10;
     this.trick = null;
+    this.lastD = 0;
     this.input = { x: 0, y: 0, q: 0, jump: false, tuck: false, grab: 0 };
   }
 
@@ -25,25 +26,38 @@ export class Bot {
     this.still = r.speed < 0.6 ? (this.still || 0) + dt : 0;
     if (this.still > 3) { this.still = 0; inp.respawn = true; return inp; }
     const s = r.pos.z;
-    // which kicker is coming up?
-    let k = c.kickers.find((kk) => s > kk.sRamp - 70 && s < kk.sLip + 2);
-    let jib = this.style > 0.5 ? c.grindables.find((g) => s > g.a.z - 70 && s < g.b.z) : null;
-    // Jibs sit in a side lane beside a kicker: pick one line per feature, once.
-    this.lines = this.lines || new Map();
-    if (jib && !this.lines.has(jib.id)) {
-      const next = c.kickers.find((kk) => kk.sRamp > jib.a.z && kk.sRamp - jib.b.z < 60);
-      const go = this.rng() < this.style - 0.35;
-      this.lines.set(jib.id, { go, skip: go && next ? next : null, d: c.runCoords(jib.b.x, jib.b.z).d });
+    // Jump lines: ride one lane size (picked by style) row after row.
+    this.size = this.size || (this.rng() < this.style - 0.25 ? 'L' : this.rng() < 0.55 ? 'M' : 'S');
+    this.rows = this.rows || new Map();
+    let k = null;
+    for (const kk of c.kickers) {
+      if (!(s > kk.sRamp - 70 && s < kk.sLip + 2)) continue;
+      const key = Math.round(kk.sLand1);                  // one landing per row
+      let pick = this.rows.get(key);
+      if (!pick) {
+        const row = c.kickers.filter((q) => Math.round(q.sLand1) === key);
+        pick = row.find((q) => q.size === this.size) || row.reduce((a, q) => (Math.abs(q.d - this.lastD) < Math.abs(a.d - this.lastD) ? q : a));
+        this.rows.set(key, pick);
+      }
+      if (pick === kk) k = kk;
     }
-    const line = jib ? this.lines.get(jib.id) : null;
-    if (line && !line.go) jib = null;
-    // after a jib, stay in its lane past the kicker it skipped
-    const lane = [...this.lines.values()].find((l) => l.skip && s < l.skip.sLand1 + 10 && s > l.skip.sRamp - 80);
-    if (lane && k === lane.skip) k = null;
-    if (jib && k && jib.a.z < k.sRamp) k = null;           // the jib comes first
+    // Rail garden: pick a lane, and in each row go for its jib (or skip it).
+    let jib = null;
+    if (this.style > 0.45) {
+      for (const g of c.grindables) {
+        if (!(s > g.a.z - 70 && s < g.b.z)) continue;
+        const gd = c.runCoords(g.a.x, g.a.z).d;
+        if (this.jibD == null) this.jibD = [-11, 0, 11][Math.floor(this.rng() * 3)];
+        if (Math.abs(gd - this.jibD) > 4) continue;
+        this.jibGo = this.jibGo || new Map();
+        if (!this.jibGo.has(g.id)) this.jibGo.set(g.id, this.rng() < this.style - 0.2);
+        if (this.jibGo.get(g.id)) { jib = g; break; }
+      }
+    }
+    if (jib && k && jib.a.z > k.sRamp) jib = null;
+    if (k) this.lastD = k.d;
     let targetD = Math.sin((s + this.phase * 20) / 22) * this.weave;
     let look = Math.max(6, r.speed * 0.9 + 4);
-    if (lane && !jib) targetD = lane.d;
     if (k) { targetD = k.d; look = Math.max(8, r.speed * 1.2); }
     else if (jib) { targetD = null; }
     let tx, tz = s + look;
@@ -67,10 +81,13 @@ export class Bot {
       inp.x = clamp(-err * 2.6, -1, 1);
       if (r.mode === MODE.GRIND) inp.x = clamp(r.grind.balance * 2, -1, 1);   // press away from the lean
       else if (jibPop) inp.jump = true;
-      // speed control before kickers: aim for the middle of the design window
+      // speed check before kickers: aim for the middle of the takeoff window
+      // (the ramp's climb costs some speed on the way up)
       if (k && s < k.sRamp - 6) {
-        const vT = (k.vLo + k.vHi) / 2 + 0.5;
-        if (r.speed > k.vHi - 0.5) this.braking = true;
+        const climb = 2 * 9.81 * (k.rise || 0);
+        const vT = Math.sqrt((k.vLo + k.vHi) / 2 * ((k.vLo + k.vHi) / 2) + climb) + 0.3;
+        const vMax = Math.sqrt((k.vHi - 0.4) * (k.vHi - 0.4) + climb);
+        if (r.speed > vMax) this.braking = true;
         if (r.speed < vT) this.braking = false;
         if (this.braking) inp.y = -0.45;
         else if (r.speed < vT - 1 && this.tuck) inp.tuck = true;

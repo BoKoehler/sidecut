@@ -14,9 +14,21 @@ import { smoothstep, clamp, lerp, DEG } from './math.js';
 import { G, RIDER, SNOW } from './config.js';
 
 const DS = 0.25;            // resolution of the 1D profile tables (m)
-const RUNOUT_BLEND = 11;
-export const V_DESIGN_MAX = 15.5; // fastest arrival a park landing is shaped for (m/s)    // half-length of a landing's bottom transition (m)
+export const V_DESIGN_MAX = 14.8; // fastest takeoff a park landing is shaped for (m/s)
 const S_MIN = -200;
+
+// Lip height, takeoff angle and the slowest speed that clears the table, by
+// size, plus the fastest takeoff each landing is shaped for (go faster than
+// that on a small jump and you overshoot it). Ranges follow typical park
+// builds: small ~1 m lips and short tables, large 2-2.4 m lips with 12-16 m
+// tables (see docs/PHYSICS.md). [lit+tune]
+const SIZES = {
+  S: { H: [0.75, 0.95], th: [14, 17], vLo: [6.8, 7.4], vHi: 12.0, wr: [3.8, 4.4], wd: [6.5, 7.5] },
+  M: { H: [1.3, 1.6], th: [19, 23], vLo: [9.4, 10.2], vHi: 13.6, wr: [4.6, 5.2], wd: [8, 9] },
+  L: { H: [1.9, 2.35], th: [24, 27.5], vLo: [11.6, 12.4], vHi: V_DESIGN_MAX, wr: [5.2, 6.0], wd: [9.5, 11] },
+};
+
+const JIBS = [['box', 3], ['widebox', 2], ['longbox', 1.4], ['rail', 3], ['tube', 1.6], ['flatdown', 2], ['downflat', 1.4], ['dfd', 1.1], ['kink', 1.2]];
 
 const WORDS_A = ['OWL', 'FOX', 'ELK', 'LYNX', 'HARE', 'MOOSE', 'BEAR', 'WREN', 'PIKA', 'YETI', 'CROW', 'MINK', 'NEWT', 'VOLE', 'TERN', 'KITE'];
 const NAME_ADJ = ['Lower', 'Upper', 'Lost', 'Sleepy', 'Crooked', 'Lazy', 'Wild', 'Hidden', 'Old', 'Sunny', 'Windy', 'Quiet', 'Big', 'Little', 'Second', 'Far'];
@@ -70,14 +82,16 @@ export function generateCourse(codeIn) {
   add(40, 13, 10, 'start');            // the drop: short and steep so the run gets going
   advanceSpeed(sim, 40, 13 * DEG);
 
-  const length = rng.int(1500, 1950);
+  const length = rng.int(1650, 2100);
   const sections = [];
   let parks = 0;
   let last = 'start';
   while (s < length - 170) {
     const remaining = length - s;
     let kind;
-    if (remaining > 380 && s > 160 && last === 'cruise' && (rng.chance(0.45) || (parks === 0 && s > 420) || (parks < 2 && remaining < 700))) kind = 'mellow';
+    const parkReady = s > 160 && last === 'cruise';
+    if (parkReady && parks === 0 && remaining > 760 && (s > 360 || rng.chance(0.4))) kind = 'park';
+    else if (parkReady && parks === 1 && remaining > 600 && rng.chance(0.55)) kind = 'park';
     else if (last === 'steep') kind = 'cruise';
     else kind = rng.chance(0.42) ? 'steep' : 'cruise';
 
@@ -92,9 +106,8 @@ export function generateCourse(codeIn) {
       advanceSpeed(sim, len, gr * DEG);
       sections.push(seg);
     } else {
+      buildPark(parks === 0);
       parks++;
-      buildPark();
-      kind = 'park';
     }
     last = kind;
   }
@@ -122,125 +135,318 @@ export function generateCourse(codeIn) {
     return best;
   }
 
-  function buildPark() {
-    const nKickers = rng.int(2, 3);
-    const vTarget = rng.range(11.5, 14.5);
+  // ------------------------------------------------------------------ parks
+  // A park is a rail & box garden, a jump line, or both. Jump lines have S, M
+  // and L lanes side by side and keep the same lanes row after row, so you
+  // pick a size and stay in your line.
+  function buildPark(first) {
     const parkStart = s;
-    // lead-in that bleeds off speed from whatever came before
-    const leadLa = 50, leadGa = 4.5 * DEG;
-    const lead = chooseSlowdown([100, 140, 180, 220, 260, 300], [3, 3.5, 4, 4.5, 5, 6, 7], leadLa, leadGa, vTarget);
-    add(lead.len, lead.grade, 18, 'mellow');
-    advanceSpeed(sim, lead.len, lead.grade * DEG);
-    for (let k = 0; k < nKickers; k++) {
-      const ga = rng.range(4, 5.5) * DEG;
-      const H = rng.range(1.0, 1.7);                 // lip height above the approach
-      const takeoff = rng.range(13, 18) * DEG;       // lip angle above horizontal
-      const rel = takeoff + ga;
-      const R = H / (1 - Math.cos(rel));             // circular transition radius
-      const Lr = R * Math.sin(rel);                  // ramp length along s
-      const Hd = H - 0.28;                           // deck sits just under the lip
-      let La = rng.int(44, 58);
-      let design = null;
-      for (let it = 0; it < 3; it++) {
-        const st = { v2: sim.v2 };
-        advanceSpeed(st, La, ga);
-        design = designJump(Math.sqrt(st.v2), { H, Hd, takeoff, ga, Lr });
-        const need = Lr + 0.5 + design.T + 22;
-        if (La >= need) break;
-        La = Math.ceil(need);
-      }
-      const approach = add(La, ga / DEG, k === 0 ? 12 : 10, 'approach');
-      advanceSpeed(sim, La, ga);
-      const sK = s;                                  // knuckle: deck ends, landing starts
-      const sLip = sK - design.T - 0.5;
-      const sRamp = sLip - Lr;
-      const d0 = rng.range(-2.5, 2.5);
-      const kicker = {
-        type: 'kicker', s0: sRamp - 1, s1: sK + design.Ldrop + 2, sRamp, sLip, sK,
-        sLand1: sK + design.Ldrop, d: d0, H, Hd, R, Lr, takeoff, ga,
-        widthRamp: rng.range(4.6, 6.0), widthDeck: rng.range(9, 11), Ldrop: design.Ldrop,
-        vHi: design.vHi, vLo: design.vLo, vSweet: design.vSweet, vRaw: design.vRaw, index: k,
-      };
-      features.push(kicker);
-      const drop = add(design.Ldrop, design.gradeArr[0] / DEG, 1.4, 'drop', { kicker, gradeArr: design.gradeArr, gradeStep: design.gradeStep });
-      drop.gEnd = design.gradeArr[design.gradeArr.length - 1];
-      for (let i = 0; i < design.gradeArr.length; i++) advanceSpeed(sim, design.gradeStep, design.gradeArr[i]);
-      // run-out: a bench that scrubs the landing's extra speed
-      const last = k === nKickers - 1;
-      const ro = chooseSlowdown([26, 34, 42, 52, 64, 76, 92, 110], [2.5, 3, 3.5, 4, 5], last ? 30 : 50, last ? 12 * DEG : 4.75 * DEG, last ? 16 : vTarget);
-      add(ro.len, ro.grade, RUNOUT_BLEND, 'runout', { kicker });
-      advanceSpeed(sim, ro.len, ro.grade * DEG);
-
-      // a jib (box or rail) in a side lane of this approach
-      if (La >= 40 && rng.chance(0.85)) {
-        const side = rng.chance(0.5) ? -1 : 1;
-        const isRail = rng.chance(0.4);
-        const jl = rng.range(7, 11);
-        const j0 = approach.s0 + rng.range(12, 16);
-        const j1 = Math.min(j0 + jl, sK - 8);
-        if (j1 - j0 >= 6) jibSpecs.push({ kind: isRail ? 'rail' : 'box', s0: j0, s1: j1, side, h: isRail ? rng.range(0.5, 0.65) : rng.range(0.4, 0.55) });
-      }
-    }
+    const garden = first ? rng.chance(0.55) : rng.chance(0.6);
+    const jumps = first || !garden || rng.chance(0.35);
+    if (garden) buildGarden(!jumps);
+    if (jumps) buildJumpLine();
     sections.push({ s0: parkStart, s1: s, kind: 'park' });
   }
 
-  // Size a tabletop for the arrival speeds this approach can produce, with a
-  // constant-equivalent-fall-height landing (Petrone, Cognolato, McNeil &
+  function buildJumpLine() {
+    const r = rng.next();
+    const sizes = r < 0.62 ? ['S', 'M', 'L'] : r < 0.81 ? ['S', 'M'] : ['M', 'L'];
+    if (rng.chance(0.5)) sizes.reverse();
+    const off = rng.range(-2, 2), gap = 13;
+    const lanes = sizes.map((size, i) => ({ size, d: off + (i - (sizes.length - 1) / 2) * gap }));
+    const nRows = rng.int(2, 3);
+    for (let row = 0; row < nRows; row++) buildJumpRow(lanes, row);
+    // run-out that brings the speed down before the run carries on
+    const ro = chooseSlowdown([24, 34, 46, 60, 76, 96], [2.5, 3, 3.5, 4, 5], 30, 12 * DEG, 16);
+    add(ro.len, ro.grade, 10, 'runout');
+    advanceSpeed(sim, ro.len, ro.grade * DEG);
+  }
+
+  // Ramp: a circular arc tangent to the approach, ending at the takeoff angle.
+  // Table: long enough that the slowest speed for this size clears it.
+  function sizeLane(lane, ga) {
+    const z = SIZES[lane.size];
+    const H = rng.range(z.H[0], z.H[1]), th = rng.range(z.th[0], z.th[1]) * DEG;
+    const R = H / (Math.cos(ga) - Math.cos(th) + (Math.sin(th) + Math.sin(ga)) * Math.tan(ga));
+    const Lr = R * (Math.sin(th) + Math.sin(ga));
+    const Hd = H - 0.28;                           // deck sits just under the lip
+    const vLo = rng.range(z.vLo[0], z.vLo[1]);
+    return { ...lane, H, Hd, th, R, Lr, vLo, vCap: z.vHi, T: tableFor(H, Hd, th, ga, vLo),
+      widthRamp: rng.range(z.wr[0], z.wr[1]), widthDeck: rng.range(z.wd[0], z.wd[1]) };
+  }
+  function tableFor(H, Hd, th, ga, vLo) {
+    // where a no-pop rider at vLo comes down on the deck
+    let vy = vLo * Math.sin(th), x = 0, y = 0;
+    for (let i = 0; i < 4000; i++) {
+      x += vLo * Math.cos(th) * 0.005; vy -= G * 0.005; y += vy * 0.005;
+      if (x > 0.6 && y <= -(H - Hd) - x * Math.tan(ga)) break;
+    }
+    return clamp(x * 0.85 - 0.5, 2.5, 18);
+  }
+
+  // One row of a jump line, built the way parks are: one landing hill shaped
+  // (constant EFH) for the biggest takeoff, and smaller tables set further
+  // down the knoll, each with its knuckle where the hill has dropped to its
+  // deck height. All lanes share the hill below, so they sit level with each
+  // other, and every takeoff is checked against the hill it lands on.
+  function buildJumpRow(lanes, row) {
+    const ga = rng.range(5, 6.5) * DEG;
+    const L = lanes.map((ln) => sizeLane(ln, ga));
+    const big = L.reduce((a, b) => (b.H > a.H ? b : a));
+    // straight-line speed at the knuckle line: enough for the biggest lane;
+    // the smaller lanes need a speed check, like a real line
+    const vT = big.size === 'L' ? rng.range(15.0, 15.6) : rng.range(13.6, 14.2);
+    const La = Math.ceil(big.Lr + big.T + 0.5 + rng.range(22, 28));
+    const slow = chooseSlowdown([30, 45, 60, 80, 100, 130, 160, 200], [2.5, 3, 3.5, 4, 5, 6], La, ga, vT);
+    add(slow.len, slow.grade, row === 0 ? 18 : 10, row === 0 ? 'mellow' : 'runout');
+    advanceSpeed(sim, slow.len, slow.grade * DEG);
+    const sA = s, sK = sA + La;
+    const yApp = (sv) => -(sv - sK) * Math.tan(ga);   // approach line, 0 at the big knuckle
+    const takeoffSpeed = (l) => {
+      const st = { v2: sim.v2 };
+      advanceSpeed(st, l.sRamp - sA, ga);
+      l.vApp = Math.sqrt(st.v2);
+      l.vTake = Math.sqrt(Math.max(4, st.v2 - 2 * G * (l.H - l.Lr * Math.tan(ga))));
+      l.vRaw = l.vTake * 1.03 + 0.4;
+      l.vHi = Math.min(l.vCap, l.vRaw);
+    };
+
+    // the landing hill: the big lane's landing, straight on, then a fillet
+    // (half-length Lt/2) into the run-out bench
+    big.sK = sK; big.sLip = sK - big.T - 0.5; big.sRamp = big.sLip - big.Lr;
+    takeoffSpeed(big);
+    designLanding(big, ga);
+    const gb = rng.range(2.5, 3.5) * DEG, tb = Math.tan(gb), Lt = 26, tp = Math.tan(big.phiEnd);
+    const sD = sK + (big.land.length - 1) * DS, yD = big.lipY + big.land[big.land.length - 1];
+    const sX = sD + Lt / 2, yX = yD - (Lt / 2) * tp, sMerge = sX + Lt / 2;
+    const bench = (sv) => yX - (sv - sX) * tb;
+    const nH = Math.ceil((sMerge - sK) / DS) + 2;
+    const hillT = new Float64Array(nH);
+    {
+      let tPrev = tp;
+      for (let j = 0; j < nH; j++) {
+        const sv = sK + j * DS;
+        if (sv <= sD) {
+          const f = (sv - sK) / DS, i = Math.min(Math.floor(f), big.land.length - 2), t = f - i;
+          hillT[j] = big.lipY + big.land[i] + (big.land[i + 1] - big.land[i]) * t;
+        } else {
+          const tau = tp + (tb - tp) * smoothstep(sX - Lt / 2, sX + Lt / 2, sv);
+          hillT[j] = hillT[j - 1] - DS * 0.5 * (tau + tPrev);
+          tPrev = tau;
+        }
+      }
+    }
+    const hillAt = (sv) => {
+      if (sv >= sMerge) return bench(sv);
+      const f = clamp((sv - sK) / DS, 0, nH - 1.001), i = Math.floor(f), t = f - i;
+      return hillT[i] + (hillT[i + 1] - hillT[i]) * t;
+    };
+
+    // each lane: approach, ramp, lip, table, then a rounded knuckle onto the hill
+    const KR = 1.5;
+    const buildLane = (l) => {
+      const y0 = l.sRamp - 0.5, n = Math.ceil((sMerge + 1 - y0) / DS) + 1;
+      const Y = new Float64Array(n);
+      const cx = l.sRamp + l.R * Math.sin(ga), cy = yApp(l.sRamp) + l.R * Math.cos(ga);
+      const kr = l === big ? 0 : KR;
+      const a0 = l.sK - kr, a1 = l.sK + kr;
+      const ya = yApp(a0) + l.Hd, ma = -Math.tan(ga);
+      const yb = hillAt(a1), mb = (hillAt(a1 + 0.05) - hillAt(a1 - 0.05)) / 0.1;
+      for (let j = 0; j < n; j++) {
+        const sv = y0 + j * DS;
+        let y;
+        if (sv <= l.sRamp) y = yApp(sv);
+        else if (sv <= l.sLip) y = cy - Math.sqrt(Math.max(0, l.R * l.R - (sv - cx) * (sv - cx)));
+        else if (sv <= a0) y = yApp(sv) + lerp(l.H, l.Hd, smoothstep(0, 0.5, sv - l.sLip));
+        else if (sv < a1) {
+          const h = a1 - a0, t = (sv - a0) / h, t2 = t * t, t3 = t2 * t;
+          y = (2 * t3 - 3 * t2 + 1) * ya + (t3 - 2 * t2 + t) * h * ma + (-2 * t3 + 3 * t2) * yb + (t3 - t2) * h * mb;
+        } else y = hillAt(sv);
+        Y[j] = y;
+      }
+      l.Y = Y; l.y0 = y0; l.sMerge = sMerge;
+    };
+    const laneY = (l, sv) => {
+      if (sv < l.y0) return yApp(sv);
+      if (sv >= sMerge) return bench(sv);
+      const f = (sv - l.y0) / DS, i = Math.min(Math.floor(f), l.Y.length - 2), t = f - i;
+      return l.Y[i] + (l.Y[i + 1] - l.Y[i]) * t;
+    };
+    // fly riders off the lip across the speed window: worst impact (EFH, m)
+    const worstImpact = (l, vLo, vHi) => {
+      let worst = [0, 0];
+      for (const pop of [0, 2.4]) {
+        for (let k = 0; k <= 8; k++) {
+          const v = vLo + (vHi - vLo) * k / 8;
+          let x = l.sLip, y = l.lipY, vx = v * Math.cos(l.th) - pop * Math.sin(l.th), vy = v * Math.sin(l.th) + pop * Math.cos(l.th);
+          for (let i = 0; i < 3000; i++) {
+            x += vx * 0.004; vy -= G * 0.004; y += vy * 0.004;
+            if (x > l.sLip + 0.6 && y <= laneY(l, x)) {
+              const p = Math.atan((laneY(l, x - 0.1) - laneY(l, x + 0.1)) / 0.2);
+              const vn = -(vx * Math.sin(p) + vy * Math.cos(p));
+              worst[pop ? 1 : 0] = Math.max(worst[pop ? 1 : 0], Math.max(0, vn) ** 2 / (2 * G));
+              break;
+            }
+          }
+        }
+      }
+      return worst;
+    };
+    buildLane(big);
+    // too hard at the top of a window? narrow the window (the tests check it again)
+    const fitWindow = (l) => {
+      for (let it = 0; it < 14; it++) {
+        const w = worstImpact(l, l.vLo, l.vHi);
+        if (w[0] < 1.3 && w[1] < 2.9) break;
+        l.vHi = Math.max(l.vLo + 2, l.vHi - 0.3);
+      }
+      l.vSweet = (l.vLo + l.vHi) / 2;
+    };
+    fitWindow(big);
+    for (const l of L) {
+      if (l !== big) {
+        // knuckle where the hill has dropped to this table's height
+        let sv = sK;
+        while (sv < sMerge && hillAt(sv) > yApp(sv) + l.Hd) sv += 0.05;
+        l.sK = sv; l.sLip = sv - l.T - 0.5; l.sRamp = l.sLip - l.Lr;
+        l.lipY = yApp(l.sLip) + l.H;
+        takeoffSpeed(l);
+        buildLane(l);
+        fitWindow(l);
+      }
+    }
+
+    // The ground between lanes: the approach rolling over into the hill, or the
+    // lowest lane, with its corners rounded off so going around is rideable.
+    const sB0 = Math.min(sK - 12, ...L.map((l) => l.sRamp - 4)), sB1 = sMerge + 14;
+    const nB = Math.ceil((sB1 - sB0) / DS) + 1;
+    const E = new Float64Array(nB);
+    const sKlast = Math.max(...L.map((l) => l.sK));
+    for (let j = 0; j < nB; j++) {
+      const sv = sB0 + j * DS;
+      let m = sv < sK ? yApp(sv) : lerp(yApp(sv), hillAt(sv), smoothstep(sK - 2, sKlast + 6, sv));
+      for (const l of L) m = Math.min(m, laneY(l, sv));
+      E[j] = m;
+    }
+    const B = Float64Array.from(E), tmp = new Float64Array(nB), W = 10;
+    const at = (j) => (j < 0 ? B[0] + (B[0] - B[1]) * -j : j >= nB ? B[nB - 1] + (B[nB - 1] - B[nB - 2]) * (j - nB + 1) : B[j]);
+    const iFree = Math.round((sK - 4 - sB0) / DS);
+    for (let it = 0; it < 14; it++) {
+      for (let j = 0; j < nB; j++) { let a = 0; for (let k = -W; k <= W; k++) a += at(j + k); tmp[j] = a / (2 * W + 1); }
+      for (let j = 0; j < nB; j++) B[j] = j < iFree ? E[j] : Math.min(E[j], tmp[j]);
+    }
+    const gradeArr = new Float32Array(nB);
+    for (let j = 0; j < nB; j++) gradeArr[j] = Math.atan((at(j - 1) - at(j + 1)) / (2 * DS));
+
+    add(sB0 - sA, ga / DEG, 10, 'approach');
+    advanceSpeed(sim, sB0 - sA, ga);
+    const drop = add(sB1 - sB0, ga / DEG, 0.5, 'drop', { gradeArr, gradeStep: DS });
+    drop.gEnd = gb;
+    for (let j = 0; j < nB - 1; j++) advanceSpeed(sim, DS, gradeArr[j]);
+    if (globalThis.__dbgRow) globalThis.__dbgRow(L, { sK, sMerge, yApp, laneY, worstImpact, B, sB0 });
+
+    for (const l of L) {
+      features.push({
+        type: 'kicker', size: l.size, row, d: l.d,
+        s0: l.sRamp - 1, s1: sMerge + 1, sRamp: l.sRamp, sLip: l.sLip, sK: l.sK, sLand1: sMerge,
+        H: l.H, Hd: l.Hd, R: l.R, Lr: l.Lr, takeoff: l.th, ga,
+        widthRamp: l.widthRamp, widthDeck: l.widthDeck, Ldrop: sMerge - l.sK,
+        vHi: l.vHi, vLo: l.vLo, vSweet: l.vSweet, vRaw: l.vRaw, vApp: l.vApp, rise: l.H - l.Lr * Math.tan(ga),
+        // absolute surface, measured from the approach line at sRef
+        Y: l.Y, y0: l.y0, sRef: sA + 12, yRef: yApp(sA + 12), g: null,
+      });
+    }
+  }
+
+  // Constant-equivalent-fall-height landing (Petrone, Cognolato, McNeil &
   // Hubbard 2017): march down from the knuckle, choosing at each point the
   // slope that gives the rider who lands there the same impact as everyone.
-  function designJump(vApp, { H, Hd, takeoff, ga, Lr }) {
-    const rise = H - Lr * Math.tan(ga);
-    const vRaw = Math.sqrt(Math.max(4, vApp * vApp - 2 * G * rise)) * 1.03 + 0.4;
-    const vHi = Math.min(V_DESIGN_MAX, vRaw);
-    const vLo = Math.max(6.5, vHi * 0.5);
-    const ct = Math.cos(takeoff), sn = Math.sin(takeoff), tn = Math.tan(takeoff);
+  function designLanding(l, ga) {
+    const { H, Hd, th, T } = l;
+    l.vRaw = l.vTake * 1.03 + 0.4;
+    l.vHi = Math.min(l.vCap, l.vRaw);
+    if (l.vLo > l.vHi - 1.6) { l.vLo = Math.max(6.5, l.vHi - 1.6); }
+    const ct = Math.cos(th), sn = Math.sin(th), tn = Math.tan(th);
     const deckY = (x) => -(H - Hd) - x * Math.tan(ga);
-    // where a slow, no-pop rider comes down on the deck
-    let vy = vLo * sn, x = 0, y = 0;
-    for (let i = 0; i < 4000; i++) { x += vLo * ct * 0.005; vy -= G * 0.005; y += vy * 0.005; if (x > 0.6 && y <= deckY(x)) break; }
-    const T = clamp(x * 0.8 - 0.5, 3, 10);
     const xK = 0.5 + T, yK = deckY(xK);
-    const hTarget = 0.75;                          // design EFH (m), well under 1.5
-    const vn = Math.sqrt(2 * G * hTarget);
-    const dx = 0.25;
+    const vn = Math.sqrt(2 * G * 1.05);            // design EFH ~1 m, under the 1.5 m limit
     const land = [yK];
-    let lx = xK, ly = yK, phi = ga;
-    let vSweet = vLo;
-    for (let i = 0; i < 400; i++) {
+    let lx = xK, ly = yK, phi = ga, vSweet = l.vLo;
+    for (let i = 0; i < 800; i++) {
       // speed whose no-pop trajectory passes through (lx, ly)
       const denom = 2 * ct * ct * (lx * tn - ly);
       const v = Math.sqrt(G * lx * lx / Math.max(denom, 1e-6));
-      if (i > 8 && v > Math.max(vHi, Math.min(vRaw, 17)) + 0.6) break;   // cover rare overshoots too
-      if (i === Math.round(3 / dx)) vSweet = v;
+      if (i > 8 && v > l.vHi + 0.3) break;
+      if (i === Math.round(3 / DS)) vSweet = v;
       const vx = v * ct, vyl = v * sn - G * lx / vx;
       const V = Math.hypot(vx, vyl), psi = Math.atan2(-vyl, vx);
-      const target = clamp(psi - Math.asin(Math.min(1, vn / V)), ga + 1.5 * DEG, 40 * DEG);
+      const target = clamp(psi - Math.asin(Math.min(1, vn / V)), ga + 1.5 * DEG, 36 * DEG);
       phi += clamp(target - phi, -1.2 * DEG, 1.2 * DEG);   // keep the surface smooth
-      ly -= Math.tan(phi) * dx; lx += dx; land.push(ly);
+      ly -= Math.tan(phi) * DS; lx += DS; land.push(ly);
     }
     // a full pop at the top speed flies further than the no-pop design rider:
     // keep the landing going (at its final pitch) until that rider is down too
     {
       const pop = 2.6;
-      let fx = 0, fy = 0, fvx = vHi * ct - pop * sn, fvy = vHi * sn + pop * ct;
-      const surf = (x) => (x < xK ? deckY(x) : land[Math.min(land.length - 1, Math.floor((x - xK) / dx))] - Math.max(0, x - (xK + (land.length - 1) * dx)) * Math.tan(phi));
+      let fx = 0, fy = 0, fvx = l.vHi * ct - pop * sn, fvy = l.vHi * sn + pop * ct;
+      const surf = (x) => (x < xK ? deckY(x) : land[Math.min(land.length - 1, Math.floor((x - xK) / DS))] - Math.max(0, x - (xK + (land.length - 1) * DS)) * Math.tan(phi));
       for (let i = 0; i < 4000; i++) { fx += fvx * 0.005; fvy -= G * 0.005; fy += fvy * 0.005; if (fx > 0.6 && fy <= surf(fx)) break; }
-      const need = fx - xK + 4;
-      while ((land.length - 1) * dx < need) { ly -= Math.tan(phi) * dx; land.push(ly); }
+      const need = fx - xK + 2;
+      while ((land.length - 1) * DS < need) { ly -= Math.tan(phi) * DS; land.push(ly); }
     }
-    // margin, plus room for the bottom transition (the run-out blends in over
-    // RUNOUT_BLEND metres) so nobody lands on the flattening curve
-    for (let i = 0; i < (3 + RUNOUT_BLEND) / dx; i++) { ly -= Math.tan(phi) * dx; land.push(ly); }
-    const Ldrop = (land.length - 1) * dx;
-    // the deck's extra height (Hd) fades out along the landing; the slope's own
-    // profile supplies the rest
-    const fade = (u) => Hd * (1 - (u - Math.sin(2 * Math.PI * u) / (2 * Math.PI)));
-    const gradeArr = new Float32Array(land.length - 1);
-    for (let i = 0; i < gradeArr.length; i++) {
-      const b0 = land[i] - fade(i / (land.length - 1)), b1 = land[i + 1] - fade((i + 1) / (land.length - 1));
-      gradeArr[i] = Math.atan((b0 - b1) / dx);
+    for (let i = 0; i < 2 / DS; i++) { ly -= Math.tan(phi) * DS; land.push(ly); }
+    l.land = land; l.phiEnd = phi; l.vSweet = vSweet;
+    l.lipY = -(l.sLip - l.sK) * Math.tan(ga) + H;     // lip height above the approach line at the knuckle
+  }
+
+  // --------------------------------------------------------- rail garden
+  // Three lanes of jibs on a steady, mellow pitch: boxes, wide and long boxes,
+  // round rails, fat tubes and kinked rails (flat-down, down-flat, down-flat-
+  // down). Every one has a snow ramp up to it, so you can ride on or ollie on.
+  function jibShape(kind) {
+    switch (kind) {
+      case 'box': return { grind: 'box', look: 'box', width: 0.5, h0: rng.range(0.36, 0.5), parts: [[rng.range(6, 9), 0]] };
+      case 'widebox': return { grind: 'box', look: 'box', width: 1.0, h0: rng.range(0.3, 0.4), parts: [[rng.range(6, 8), 0]] };
+      case 'longbox': return { grind: 'box', look: 'box', width: 0.5, h0: rng.range(0.4, 0.5), parts: [[rng.range(12, 14), 0]] };
+      case 'rail': return { grind: 'rail', look: 'rail', width: 0.07, h0: rng.range(0.5, 0.62), parts: [[rng.range(6, 10), 0]] };
+      case 'tube': return { grind: 'rail', look: 'tube', width: 0.3, h0: rng.range(0.45, 0.55), parts: [[rng.range(6, 9), 0]] };
+      case 'flatdown': return { grind: 'rail', look: 'rail', width: 0.07, h0: rng.range(0.5, 0.58), parts: [[rng.range(3, 3.8), -7], [rng.range(2.8, 3.3), 11]] };
+      case 'downflat': return { grind: 'box', look: 'box', width: 0.5, h0: rng.range(0.9, 1.0), parts: [[rng.range(2.8, 3.2), 10], [rng.range(3.5, 4.5), 0]] };
+      case 'dfd': return { grind: 'rail', look: 'rail', width: 0.07, h0: rng.range(0.9, 0.98), parts: [[2.5, 9], [3, -7], [2.5, 11]] };
+      default: return { grind: 'rail', look: 'rail', width: 0.07, h0: rng.range(0.5, 0.56), parts: [[3, -6], [2.5, 10], [3, 0]] };
     }
-    return { T, Ldrop, gradeArr, gradeStep: dx, vHi, vLo, vSweet, vRaw };
+  }
+  function pickJib() {
+    let tot = 0; for (const [, w] of JIBS) tot += w;
+    let r = rng.next() * tot;
+    for (const [k, w] of JIBS) { r -= w; if (r <= 0) return k; }
+    return 'box';
+  }
+
+  function buildGarden(alone) {
+    const gg = rng.range(7, 8.5);
+    const lead = chooseSlowdown([40, 60, 90, 120, 150, 190], [3, 4, 5, 6], 30, gg * DEG, 10.2);
+    add(lead.len, lead.grade, 18, 'mellow');
+    advanceSpeed(sim, lead.len, lead.grade * DEG);
+    const nRows = rng.int(3, alone ? 5 : 4), gap = rng.range(28, 32);
+    const len = 30 + (nRows - 1) * gap + 16 + 34;
+    const seg = add(len, gg, 14, 'garden');
+    advanceSpeed(sim, len, gg * DEG);
+    const off = rng.range(-1.5, 1.5);
+    const lanesD = [-11 + off, off, 11 + off];
+    for (let r = 0; r < nRows; r++) {
+      const used = new Set();
+      for (let li = 0; li < 3; li++) {
+        if (rng.chance(0.1)) continue;              // an empty lane now and then
+        let kind = pickJib();
+        for (let k = 0; k < 4 && used.has(kind); k++) kind = pickJib();
+        used.add(kind);
+        const shp = jibShape(kind);
+        const s0 = seg.s0 + 30 + r * gap + rng.range(-2, 2);
+        let len = 0; for (const p of shp.parts) len += p[0];
+        jibSpecs.push({ ...shp, type: kind, s0, s1: s0 + len, d: lanesD[li] + rng.range(-0.8, 0.8), gg: gg * DEG });
+      }
+    }
   }
 
   // ---------------------------------------------------------- profile tables
@@ -274,7 +480,7 @@ export function generateCourse(codeIn) {
   const calm = (sv) => {
     while (segIdx < segs.length - 1 && sv >= segs[segIdx].s1) segIdx++;
     const k = segs[segIdx].kind;
-    return k === 'approach' || k === 'drop' || k === 'runout' ? 0 : 1;
+    return k === 'approach' || k === 'drop' || k === 'runout' || k === 'garden' ? 0 : 1;
   };
   for (let i = 0; i < N; i++) { const sv = S_MIN + i * DS; const g = gradeAt(sv); gradeT[i] = g + 0.6 * DEG * noise.noise1(sv / 37 + 400) * calm(sv); }
   elevT[0] = 380;
@@ -298,7 +504,7 @@ export function generateCourse(codeIn) {
     const startCalm = smoothstep(startS + 10, startS + 90, sv) * (1 - smoothstep(finishS - 10, finishS + 30, sv) * 0.7);
     const wander = 0.40 * noise.noise1(sv / 240 + phase) + 0.13 * noise.noise1(sv / 85 + phase * 2.1);
     headT[i] = wander * startCalm * (1 - parkMask[i]);   // park lines run dead straight
-    const baseW = lerp(19, 27, parkMask[i]) + 5 * noise.noise1(sv / 130 + 77);
+    const baseW = lerp(19, 31, parkMask[i]) + 5 * noise.noise1(sv / 130 + 77) * (1 - 0.6 * parkMask[i]);
     wT[i] = sv < startS + 20 ? lerp(13, baseW, smoothstep(startS - 40, startS + 20, sv)) : baseW;
     bowlT[i] = 0.032 + 0.018 * noise.noise1(sv / 190 + 13);
     wallT[i] = 3.2 + 2.4 * noise.noise1(sv / 70 + 31);
@@ -335,6 +541,16 @@ export function generateCourse(codeIn) {
     return (2 * t3 - 3 * t2 + 1) * y0 + (t3 - 2 * t2 + t) * m0 + (-2 * t3 + 3 * t2) * y1 + (t3 - t2) * m1;
   }
 
+  // Jump lanes were designed as absolute surfaces; store them as height above
+  // the finished slope so they sit exactly where they were designed.
+  for (const k of features) {
+    if (k.type !== 'kicker') continue;
+    const e0 = elevAt(k.sRef) - k.yRef;
+    const g = new Float32Array(k.Y.length);
+    for (let j = 0; j < g.length; j++) g[j] = Math.max(0, k.Y[j] - (elevAt(k.y0 + j * DS) - e0));
+    k.g = g; k.Y = null;
+  }
+
   // ------------------------------------------------------- run-side features
   for (const sec of sections) {
     if (sec.kind !== 'cruise' && sec.kind !== 'steep') continue;
@@ -351,17 +567,10 @@ export function generateCourse(codeIn) {
     }
   }
 
-  // Rail/box entry ramps are snow features too.
+  // Rail/box entry ramps are snow features too: ride up, slide on.
   for (const j of jibSpecs) {
-    j.type = 'jibramp';
-    j.rampLen = 3.6;
-    features.push({ type: 'jibramp', s0: j.s0 - j.rampLen - 0.5, s1: j.s0 + 0.01, jib: j });
-  }
-
-  // lane offsets for jibs (needed before any height query touches their ramps)
-  for (const j of jibSpecs) {
-    const wMid = interp(wT, (j.s0 + j.s1) / 2);
-    j.d = j.side * clamp(wMid * 0.52, 9, 15);
+    j.rampLen = 3.6 + j.h0 * 2.6;
+    features.push({ type: 'jibramp', s0: j.s0 - j.rampLen - 0.5, s1: j.s0 + 1.41, jib: j });
   }
 
   // bucket features by s for fast height queries
@@ -391,20 +600,16 @@ export function generateCourse(codeIn) {
   function featureHeight(f, sv, d, u, w) {
     switch (f.type) {
       case 'kicker': {
-        const q = d - f.d;
-        const t = sv - f.sRamp;
-        let h = 0;
-        if (t < 0) return 0;
-        const tLip = f.Lr;
-        if (t <= tLip) h = f.R - Math.sqrt(Math.max(0, f.R * f.R - t * t));
-        else if (t <= tLip + 0.5) h = lerp(f.H, f.Hd, smoothstep(0, 1, (t - tLip) / 0.5));
-        else if (sv <= f.sK) h = f.Hd;
-        else if (sv <= f.sLand1) { const x = (sv - f.sK) / (f.sLand1 - f.sK); h = f.Hd * (1 - (x - Math.sin(2 * Math.PI * x) / (2 * Math.PI))); }
-        else return 0;
-        // ramp is narrow, the deck and landing are wide
-        const half = t <= tLip ? f.widthRamp / 2 : lerp(f.widthRamp / 2, f.widthDeck / 2, smoothstep(tLip, tLip + 3, t));
-        const sideLen = t <= tLip + 0.5 ? 1.2 + h * 0.9 : 2.6 + h * 1.6;
-        return h * (1 - smoothstep(half, half + sideLen, Math.abs(q)));
+        const fi = (sv - f.y0) / DS;
+        if (fi < 0 || fi >= f.g.length - 1) return 0;
+        const i = Math.floor(fi), t = fi - i;
+        const h = f.g[i] + (f.g[i + 1] - f.g[i]) * t;
+        if (h <= 0) return 0;
+        // ramp is narrow, the deck and landing are wide; tall parts get long side slopes
+        const deck = smoothstep(f.Lr, f.Lr + 3, sv - f.sRamp);
+        const half = lerp(f.widthRamp / 2, f.widthDeck / 2, deck) + 1.6 * smoothstep(f.sK, f.sK + 12, sv);
+        const side = lerp(1.2 + h * 0.9, 2.6 + h * 1.6, deck);
+        return h * (1 - smoothstep(half, half + side, Math.abs(d - f.d)));
       }
       case 'rollers': {
         if (sv < f.s0 || sv > f.s1) return 0;
@@ -420,9 +625,11 @@ export function generateCourse(codeIn) {
         const j = f.jib;
         const q = d - j.d;
         const t = sv - (j.s0 - j.rampLen);
-        if (t < -0.5 || sv > j.s0) return 0;
-        const h = (j.h - 0.03) * smoothstep(-0.5, j.rampLen, t);
-        return h * (1 - smoothstep(0.7, 1.9, Math.abs(q)));
+        if (t < -0.5 || sv > j.s0 + 1.4) return 0;
+        // up to the bar, then tucked away underneath it (no wall if you miss)
+        const h = (j.h0 - 0.03) * smoothstep(-0.5, j.rampLen, t) * (1 - smoothstep(j.s0, j.s0 + 1.4, sv));
+        const flat = Math.max(0.7, j.width / 2 + 0.35);
+        return h * (1 - smoothstep(flat, flat + 1.2, Math.abs(q)));
       }
     }
     return 0;
@@ -450,10 +657,16 @@ export function generateCourse(codeIn) {
       h += far * ((ad - 60) * 0.42 + noise.ridged(x / 190, z / 190, 4) * 70);
     }
     const list = buckets[Math.floor(sv / BUCKET) - bucketBase];
-    if (list) for (let i = 0; i < list.length; i++) {
-      const f = list[i];
-      if (skipJibRamps && f.type === 'jibramp') continue;
-      h += featureHeight(f, sv, d, u, w);
+    if (list) {
+      // jump lanes overlap at their edges: the taller one wins
+      let hk = 0;
+      for (let i = 0; i < list.length; i++) {
+        const f = list[i];
+        if (skipJibRamps && f.type === 'jibramp') continue;
+        const v = featureHeight(f, sv, d, u, w);
+        if (f.type === 'kicker') { if (v > hk) hk = v; } else h += v;
+      }
+      h += hk;
     }
     return h;
   }
@@ -463,9 +676,12 @@ export function generateCourse(codeIn) {
   function featureHeightAt(x, z) {
     runCoords(x, z, rc);
     const list = buckets[Math.floor(rc.s / BUCKET) - bucketBase];
-    let h = 0;
-    if (list) for (let i = 0; i < list.length; i++) h += featureHeight(list[i], rc.s, rc.d, rc.u, rc.w);
-    return h;
+    let h = 0, hk = 0;
+    if (list) for (let i = 0; i < list.length; i++) {
+      const v = featureHeight(list[i], rc.s, rc.d, rc.u, rc.w);
+      if (list[i].type === 'kicker') hk = Math.max(hk, v); else h += v;
+    }
+    return h + hk;
   }
 
   function normalAt(x, z, out) {
@@ -479,14 +695,25 @@ export function generateCourse(codeIn) {
   }
 
   // ------------------------------------------------------------ jibs
+  // Each jib is a polyline: straight bars joined at kinks. Heights come from
+  // the bare slope (no entry ramp) plus the clearance its shape calls for.
   skipJibRamps = true;
-  const grindables = jibSpecs.map((j, i) => {
-    const xa = cxAt(j.s0) + j.d / Math.cos(interp(headT, j.s0));
-    const xb = cxAt(j.s1) + j.d / Math.cos(interp(headT, j.s1));
-    // a straight bar, so set its height from the bare slope (no entry ramp)
-    const ya = heightAt(xa, j.s0) + j.h;
-    const yb = heightAt(xb, j.s1) + j.h;
-    return { id: i, kind: j.kind, a: { x: xa, y: ya, z: j.s0 }, b: { x: xb, y: yb, z: j.s1 }, h: j.h, width: j.kind === 'rail' ? 0.07 : 0.5 };
+  const grindables = jibSpecs.map((j, id) => {
+    const P = (sv, c) => { const x = cxAt(sv) + j.d / Math.cos(interp(headT, sv)); return { x, y: heightAt(x, sv) + c, z: sv }; };
+    let sv = j.s0, c = j.h0;
+    const pts = [P(sv, c)];
+    for (const [len, dd] of j.parts) {
+      c -= len * (Math.tan(j.gg + dd * DEG) - Math.tan(j.gg));
+      sv += len;
+      pts.push(P(sv, c));
+    }
+    const segLen = [];
+    let total = 0;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const L = Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y, pts[i + 1].z - pts[i].z);
+      segLen.push(L); total += L;
+    }
+    return { id, kind: j.grind, look: j.look, type: j.type, pts, segLen, len: total, a: pts[0], b: pts[pts.length - 1], h: j.h0, width: j.width };
   });
   skipJibRamps = false;
 

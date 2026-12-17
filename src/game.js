@@ -306,6 +306,7 @@ export class Game {
       const ground = this.course.heightAt(v.pos.x, v.pos.z);
       this.chase.update({ pos: v.pos, vel: v.vel, mode: v.mode, speed: v.speed, edge: v.edge, airHeight: v.pos.y - ground }, dt);
     }
+    if (this.camOverride) this.camOverride(this.camera);   // dev hook for screenshots
     this.sky.position.copy(this.camera.position);
 
     shared.uTime.value = this.time;

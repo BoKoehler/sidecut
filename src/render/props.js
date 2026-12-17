@@ -242,39 +242,56 @@ function buildKickerMarks(course, group, k) {
   group.add(new THREE.Mesh(merge(parts), inkMaterial({ color: '#ffffff', vertexColors: true, side: THREE.DoubleSide, hatchAmt: 0.4 })));
 }
 
+// Jibs are polylines: one straight piece per segment, legs on the snow below.
 function buildJib(course, group, g) {
-  const a = new THREE.Vector3(g.a.x, g.a.y, g.a.z), b = new THREE.Vector3(g.b.x, g.b.y, g.b.z);
-  const dir = b.clone().sub(a), len = dir.length();
-  dir.normalize();
-  const mid = a.clone().add(b).multiplyScalar(0.5);
-  const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), dir);
   const parts = [];
-  if (g.kind === 'box') {
-    // painted top with dark coping along both edges, so it reads from behind
-    const top = new THREE.BoxGeometry(g.width * 0.84, 0.06, len); top.translate(0, -0.03, 0);
-    parts.push(colorize(top, '#e2a73b'));
-    for (const sx of [-1, 1]) {
-      const cop = new THREE.BoxGeometry(g.width * 0.09, 0.07, len); cop.translate(sx * g.width * 0.455, -0.03, 0);
-      parts.push(colorize(cop, '#2b3040'));
-    }
-    const body = new THREE.BoxGeometry(g.width * 0.96, g.h + 0.4, len * 0.995); body.translate(0, -0.06 - (g.h + 0.4) / 2, 0);
-    parts.push(colorize(body, '#d9472b'));
-  } else {
-    const bar = new THREE.CylinderGeometry(0.04, 0.04, len, 8); bar.rotateX(Math.PI / 2);
-    parts.push(colorize(bar, '#d9472b'));
-    for (const t of [-0.42, 0, 0.42]) {
-      const leg = new THREE.CylinderGeometry(0.03, 0.03, g.h + 0.4, 5); leg.translate(0, -(g.h + 0.4) / 2, t * len);
-      parts.push(colorize(leg, '#2b3040'));
-      const foot = new THREE.BoxGeometry(0.6, 0.06, 0.25); foot.translate(0, -g.h - 0.32, t * len);
-      parts.push(colorize(foot, '#2b3040'));
+  const pts = g.pts.map((p) => new THREE.Vector3(p.x, p.y, p.z));
+  const up = new THREE.Vector3(0, 1, 0);
+  const radius = g.look === 'tube' ? g.width / 2 : 0.04;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i], b = pts[i + 1];
+    const dir = b.clone().sub(a), len = dir.length();
+    dir.normalize();
+    const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), dir);
+    const mid = a.clone().add(b).multiplyScalar(0.5);
+    const place = (geo) => { geo.applyQuaternion(q); geo.translate(mid.x, mid.y, mid.z); return geo; };
+    // pieces overlap a touch at the kinks so the joint reads as one bar
+    const L = len + (i < pts.length - 2 ? radius * 1.2 : 0);
+    if (g.kind === 'box') {
+      const top = new THREE.BoxGeometry(g.width * 0.84, 0.06, L); top.translate(0, -0.03, 0);
+      parts.push(colorize(place(top), '#e2a73b'));
+      for (const sx of [-1, 1]) {
+        const cop = new THREE.BoxGeometry(g.width * 0.09, 0.07, L); cop.translate(sx * g.width * 0.455, -0.03, 0);
+        parts.push(colorize(place(cop), '#2b3040'));
+      }
+      const skirt = new THREE.BoxGeometry(g.width * 0.96, 0.32, L * 0.995); skirt.translate(0, -0.22, 0);
+      parts.push(colorize(place(skirt), '#d9472b'));
+    } else {
+      const bar = new THREE.CylinderGeometry(radius, radius, L, g.look === 'tube' ? 14 : 8); bar.rotateX(Math.PI / 2);
+      parts.push(colorize(place(bar), g.look === 'tube' ? '#3d7fc9' : '#d9472b'));
     }
   }
+  // legs straight down to the snow (a box gets a solid stand instead)
+  const total = g.len;
+  const nLegs = Math.max(2, Math.round(total / 3.2) + 1);
+  for (let k = 0; k < nLegs; k++) {
+    let d = (k / (nLegs - 1)) * total * 0.94 + total * 0.03, i = 0;
+    while (i < g.segLen.length - 1 && d > g.segLen[i]) { d -= g.segLen[i]; i++; }
+    const t = Math.min(1, d / g.segLen[i]);
+    const p = pts[i].clone().lerp(pts[i + 1], t);
+    const ground = course.heightAt(p.x, p.z);
+    const h = p.y - ground - (g.kind === 'box' ? 0.3 : radius) + 0.15;
+    if (h <= 0.05) continue;
+    const w = g.kind === 'box' ? g.width * 0.6 : 0.06;
+    const leg = new THREE.BoxGeometry(w, h, g.kind === 'box' ? 0.12 : 0.06);
+    leg.translate(p.x, ground - 0.15 + h / 2, p.z);
+    parts.push(colorize(leg, '#2b3040'));
+    const foot = new THREE.BoxGeometry(g.kind === 'box' ? g.width + 0.2 : 0.6, 0.06, 0.25);
+    foot.translate(p.x, ground + 0.02, p.z);
+    parts.push(colorize(foot, '#2b3040'));
+  }
   const geo = merge(parts.map((p) => { p.computeVertexNormals(); return p; }));
-  const mesh = new THREE.Mesh(geo, inkMaterial({ color: '#ffffff', vertexColors: true, hatchAmt: 0.6 }));
-  mesh.position.copy(mid);
-  mesh.quaternion.copy(q);
-  // undo the pitch on the vertical parts? keep it simple: the whole jib follows the slope
-  group.add(mesh);
+  group.add(new THREE.Mesh(geo, inkMaterial({ color: '#ffffff', vertexColors: true, hatchAmt: 0.6 })));
 }
 
 // ---------------------------------------------------------------- start & finish

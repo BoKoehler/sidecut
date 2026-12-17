@@ -42,6 +42,15 @@ export const BOARD = {
   pivotRate: 2.4,           // rad/s max rider-driven skid pivot [tune]
 };
 
+// How the rider's body answers the keys. Keyboard keys are on/off; people are
+// not. These turn a key press into a weight shift with mass behind it. [tune]
+export const FEEL = {
+  leanOmegaSlow: 11,        // rad/s: weight-shift spring when nearly stopped (~0.35 s)
+  leanOmegaFast: 6.2,       // rad/s: at speed (~0.6 s to roll fully onto an edge)
+  yawResponse: 5.5,         // 1/s: how quickly rider-driven rotation builds/fades
+  slashRate: 3.0,           // rad/s: fastest the board swings round in a speed check
+};
+
 export const LEGS = {
   // Leg "suspension": the rider's legs are a spring-damper between the COM and
   // the board. ~2 Hz natural frequency feels like real knee absorption. [tune]
@@ -104,7 +113,7 @@ export const GRIND = {
 export const REALISM = [
   // pitchMatch: how well the rider sets takeoff pitch to meet the landing (1 = perfectly)
   { name: 'real', airControl: 0.3, landingForgive: 0.85, edgeCatch: 1.0, autoLevel: 0.0, pitchMatch: 0.85 },
-  { name: 'balanced', airControl: 1.0, landingForgive: 1.0, edgeCatch: 0.6, autoLevel: 0.6, pitchMatch: 0.95 },
+  { name: 'balanced', airControl: 1.0, landingForgive: 1.0, edgeCatch: 0.35, autoLevel: 0.6, pitchMatch: 0.95 },
   { name: 'arcade', airControl: 1.7, landingForgive: 1.35, edgeCatch: 0.0, autoLevel: 1.4, pitchMatch: 1.0 },
 ];
 

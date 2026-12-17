@@ -168,8 +168,11 @@ export function snowMaterial() {
         vec2 fall = n.xz / max(1e-3, length(n.xz));
         vec3 across = vec3(-fall.y, 0.0, fall.x);
         float hach = strokes(vW, across, 1.3, smoothstep(0.08, 0.4, steep) * 0.7 + dark * 0.4);
-        float hachAmt = smoothstep(0.1, 0.3, steep) * (0.2 + 0.8 * dark) * (1.0 - vRun.y * 0.7) * (1.0 - smoothstep(160.0, 420.0, dist));
+        float hachAmt = smoothstep(0.07, 0.22, steep) * (0.35 + 0.65 * dark) * (1.0 - vRun.y * 0.45) * (1.0 - smoothstep(160.0, 420.0, dist));
         c = mix(c, vec3(${INK.ink.join(',')}), hach * hachAmt * 0.4);
+        // steep pitches (landings, drops) get a cool wash even in full sun,
+        // so you can read a drop-off from above it
+        c = mix(c, vec3(${INK.snowShadow.join(',')}), smoothstep(0.06, 0.2, steep) * 0.4);
         // loose pencil ticks in the half-tones, like quick shading on a sketch
         vec2 tp = vW.xz * vec2(0.9, 0.35) + vec2(0.0, floor(uBoil) * 0.0);
         vec2 tc = floor(tp);

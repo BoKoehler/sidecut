@@ -7,6 +7,7 @@ import { Menus, fmtTime, fmtPts } from './ui/menus.js';
 import { Hud } from './ui/hud.js';
 import { Party, randomPartyCode, cleanPartyCode } from './net/party.js';
 import { randomCourseCode, normalizeCode } from './engine/course.js';
+import { MODE } from './engine/rider.js';
 import { RiderModel } from './render/riderModel.js';
 
 const params = new URLSearchParams(location.search);
@@ -369,7 +370,7 @@ game.on('frame', (dt) => {
     let roster = null;
     if (party) roster = party.roster().map((m) => ({ ...m, status: m.me ? (me.run.result ? fmtTime(me.run.result.time) : 'riding') : m.status || '' }));
     else if (game.avatars.size > 1) roster = [...game.avatars.values()].map((a) => ({ name: a.local ? settings.name : a.name, color: a.color, status: a.run && a.run.result ? fmtTime(a.run.result.time) : '' }));
-    hud.update(dt, { grind: me.rider.grind ? me.rider.grind.balance : null, run: me.run, speed: me.view.speed, tracker: me.tracker, avatars, best: getBestCached(), party: roster, partyCode: party && party.code });
+    hud.update(dt, { jump: jumpAhead(me.rider), grind: me.rider.grind ? me.rider.grind.balance : null, run: me.run, speed: me.view.speed, tracker: me.tracker, avatars, best: getBestCached(), party: roster, partyCode: party && party.code });
     if (party && me.tracker) for (const f of me.tracker.feed) {
       if (feedSeen.has(f)) continue;
       feedSeen.add(f);
@@ -380,6 +381,24 @@ game.on('frame', (dt) => {
   if (party) party.tick(dt, me, me.run && me.run.started ? me.run.t : -1);
   hud.setNet(party ? `party ${party.code} · ${party.members.size + 1} on the hill` : '');
 });
+
+// The jump you're lined up for (nearest lane, within 60 m of its ramp) and
+// the approach speeds that put your takeoff inside its design window.
+const JUMP_NAMES = { S: 'small', M: 'medium', L: 'big' };
+function jumpAhead(r) {
+  if (r.mode !== MODE.RIDE) return null;
+  const c = r.course, s = r.pos.z;
+  const d = c.runCoords(r.pos.x, s).d;
+  let best = null;
+  for (const k of c.kickers) {
+    if (s < k.sRamp - 60 || s > k.sLip - 1) continue;
+    const off = Math.abs(d - k.d);
+    if (off < 6.5 && (!best || off < best.off)) best = { k, off };
+  }
+  if (!best) return null;
+  const k = best.k, climb = 2 * 9.81 * (k.rise || 0);
+  return { name: JUMP_NAMES[k.size] || 'the', lo: Math.sqrt(k.vLo * k.vLo + climb), hi: Math.sqrt(k.vHi * k.vHi + climb) };
+}
 
 // ---------------------------------------------------------------- keys
 window.addEventListener('keydown', (e) => {

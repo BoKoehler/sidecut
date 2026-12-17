@@ -66,10 +66,15 @@ test('rails and boxes sit just above the snow along their whole length', () => {
     const c = generateCourse(code);
     for (const g of c.grindables) {
       count++;
-      for (let t = 0.02; t <= 1; t += 0.05) {
-        const x = g.a.x + (g.b.x - g.a.x) * t, y = g.a.y + (g.b.y - g.a.y) * t, z = g.a.z + (g.b.z - g.a.z) * t;
-        const clear = y - c.heightAt(x, z);
-        assert.ok(clear > 0.15 && clear < 1.1, `${code} ${g.kind} clearance ${clear.toFixed(2)} at t=${t.toFixed(2)}`);
+      // every straight piece of the (possibly kinked) bar
+      for (let i = 0; i < g.pts.length - 1; i++) {
+        const a = g.pts[i], b = g.pts[i + 1];
+        for (let t = 0; t <= 1; t += 0.05) {
+          const x = a.x + (b.x - a.x) * t, y = a.y + (b.y - a.y) * t, z = a.z + (b.z - a.z) * t;
+          if (z < g.a.z + 1) continue;                     // the first metre sits on its entry ramp
+          const clear = y - c.heightAt(x, z);
+          assert.ok(clear > 0.15 && clear < 1.1, `${code} ${g.type} clearance ${clear.toFixed(2)} at piece ${i} t=${t.toFixed(2)}`);
+        }
       }
     }
   }

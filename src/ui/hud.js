@@ -12,7 +12,10 @@ export class Hud {
     this.score = h('div', { class: 'score inked' }, '');
     this.speedNum = h('span', {}, '0');
     this.speedBar = h('span', { class: 'bar' });
-    this.speed = h('div', { class: 'speed inked' }, this.speedNum, h('small', {}, 'km/h'), this.speedBar);
+    // speed check: the takeoff window of the jump you're lined up for, drawn on the bar
+    this.win = h('span', { class: 'win hidden' });
+    this.speed = h('div', { class: 'speed inked' }, this.speedNum, h('small', {}, 'km/h'), this.speedBar, this.win);
+    this.jumpLbl = h('div', { class: 'jumplbl inked hidden' });
     this.progress = h('div', { class: 'progress' });
     this.feed = h('div', { class: 'feed' });
     this.combo = h('div', { class: 'combo inked hidden' }, h('span', {}), h('span', { class: 'meter' }));
@@ -36,7 +39,7 @@ export class Hud {
     bs.appendChild(this.needle);
     this.bal.append(bs, h('div', { class: 'lbl' }, 'balance · A / D'));
     this.el.append(this.bal);
-    this.el.append(this.timer, this.score, this.speed, this.progress, this.feed, this.combo, this.roster, this.toastEl, this.big, this.helper, this.net);
+    this.el.append(this.timer, this.score, this.speed, this.progress, this.feed, this.combo, this.roster, this.toastEl, this.big, this.helper, this.net, this.jumpLbl);
     this.stamps = [];
     this.course = null;
     this.lastText = {};
@@ -107,6 +110,19 @@ export class Hud {
     const kmh = Math.round(st.speed * 3.6);
     this.set('speed', this.speedNum, String(kmh));
     this.speedBar.style.width = `${Math.min(220, kmh * 2.4)}px`;
+    // speed check for the jump ahead in your lane
+    const j = st.jump;
+    this.win.classList.toggle('hidden', !j);
+    this.jumpLbl.classList.toggle('hidden', !j);
+    if (j) {
+      const lo = Math.round(j.lo * 3.6), hi = Math.round(j.hi * 3.6);
+      this.win.style.left = `${lo * 2.4}px`;
+      this.win.style.width = `${Math.max(8, (hi - lo) * 2.4)}px`;
+      const state = kmh > hi ? 'fast' : kmh < lo ? 'slow' : 'good';
+      const word = state === 'fast' ? 'check your speed' : state === 'slow' ? 'more speed' : 'good speed';
+      this.set('jump', this.jumpLbl, `${j.name} jump · ${word}`);
+      if (this.jumpLbl.dataset.state !== state) { this.jumpLbl.dataset.state = state; this.win.dataset.state = state; }
+    }
 
     // combo
     if (tr && tr.combo && tr.combo.tricks.length) {
