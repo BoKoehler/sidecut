@@ -188,6 +188,11 @@ function signTexture(kind, text, rnd) {
       ctx.fillStyle = '#e8772e'; ctx.beginPath(); ctx.ellipse(0, 0, 58, 40, (rnd() - 0.5) * 0.2, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
     } else if (kind === 'steep') {
       ctx.fillStyle = '#1f2433'; ctx.rotate(Math.PI / 4 + (rnd() - 0.5) * 0.1); ctx.fillRect(-34, -34, 68, 68);
+    } else if (kind === 'drop') {
+      // a step: flat, then over the edge
+      ctx.rotate((rnd() - 0.5) * 0.1);
+      ctx.fillStyle = '#e8772e'; ctx.beginPath(); ctx.moveTo(0, -52); ctx.lineTo(56, 44); ctx.lineTo(-56, 44); ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.lineWidth = 7; ctx.beginPath(); ctx.moveTo(-34, 2); ctx.lineTo(-2, 2); ctx.quadraticCurveTo(6, 2, 12, 14); ctx.lineTo(26, 34); ctx.stroke();
     } else if (kind === 'cruise') {
       ctx.fillStyle = '#2f53a0'; ctx.rotate((rnd() - 0.5) * 0.12); ctx.fillRect(-38, -38, 76, 76); ctx.strokeRect(-38, -38, 76, 76);
     } else {
@@ -209,6 +214,35 @@ function buildSign(course, group, s, side, kind, text, rnd) {
   board.position.set(p.x, p.y + 1.85, p.z - 0.07);
   board.rotation.set(0, Math.PI + side * 0.25, (rnd() - 0.5) * 0.08);
   group.add(board);
+}
+
+// A blind rollover gets a flagged pole on each side of the run at the lip.
+function buildLipFlags(course, group, sLip) {
+  const parts = [];
+  const w = course.halfWidthAt(sLip);
+  for (const side of [-1, 1]) {
+    const p = course.runPoint(sLip - 0.5, side * w * 0.98);
+    const g = new THREE.CylinderGeometry(0.04, 0.045, 3.0, 5); g.translate(p.x, p.y + 1.35, p.z);
+    parts.push(colorize(flatTo(g), '#d8b974'));
+    for (let i = 0; i < 2; i++) {
+      const y = p.y + 2.75 - i * 0.6;
+      const flag = new THREE.BufferGeometry();
+      flag.setAttribute('position', new THREE.Float32BufferAttribute([p.x, y, p.z, p.x - side * 0.95, y - 0.25, p.z + 0.08, p.x, y - 0.52, p.z], 3));
+      flag.computeVertexNormals();
+      parts.push(colorize(flag, i ? '#1f2433' : '#e8772e'));
+    }
+  }
+  group.add(new THREE.Mesh(merge(parts), inkMaterial({ color: '#ffffff', vertexColors: true, side: THREE.DoubleSide, hatchAmt: 0.4 })));
+  // dashed dye line just before the rollover, so the lip reads from the approach
+  const dye = flatMaterial('#e8772e');
+  dye.polygonOffset = true; dye.polygonOffsetFactor = -2; dye.polygonOffsetUnits = -4;
+  const n = 9, span = 2 * w * 0.9;
+  for (let i = 0; i < n; i++) {
+    const d0 = -w * 0.9 + span * i / n, d1 = d0 + span / n * 0.62;
+    const m = new THREE.Mesh(drape(course, sLip - 1.2, sLip - 0.7, d0, d1, 2, 4, 0.02), dye);
+    m.layers.set(LAYER_NO_OUTLINE);
+    group.add(m);
+  }
 }
 
 // ---------------------------------------------------------------- park
@@ -363,6 +397,7 @@ export function buildProps(course) {
     const side = rnd() < 0.5 ? -1 : 1;
     if (sec.kind === 'park') buildSign(course, group, sec.s0 - 18, side, 'park', 'PARK', rnd);
     else if (sec.kind === 'steep') buildSign(course, group, sec.s0 - 12, side, 'steep', 'STEEP', rnd);
+    else if (sec.kind === 'ledge') { buildSign(course, group, sec.s0 - 6, side, 'drop', 'DROP', rnd); buildLipFlags(course, group, sec.sLip); }
   }
   const finishBunting = course.finishS - 60;
   buildBunting(course, group, finishBunting, rnd, null);

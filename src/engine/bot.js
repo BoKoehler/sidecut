@@ -60,6 +60,11 @@ export class Bot {
     let look = Math.max(6, r.speed * 0.9 + 4);
     if (k) { targetD = k.d; look = Math.max(8, r.speed * 1.2); }
     else if (jib) { targetD = null; }
+    // glades: tree islands fill the run edges, so stay in the open middle
+    if (targetD != null && !k && c.gladeAt && c.gladeAt(s + look) > 0.05) {
+      const w = c.halfWidthAt(s + look);
+      targetD = clamp(targetD, -0.5 * w, 0.5 * w);
+    }
     let tx, tz = s + look;
     let jibPop = false;
     if (targetD == null) {
@@ -100,6 +105,17 @@ export class Bot {
       }
       if (k && s > k.sRamp - 1) inp.x = clamp(inp.x, -0.25, 0.25) + (this.tricks && this.trick && inp.jump ? this.trick.spin : 0);
       if (!k || s < k.sRamp - 10) this.trick = this.tricks ? { spin: this.rng() < 0.5 ? 0 : this.rng() < 0.5 ? -1 : 1, grab: 1 + Math.floor(this.rng() * 4) } : null;
+      // the braver ones ollie off cat-track drops, same trick all the way in
+      const ld = !k && c.ledges ? c.ledges.find((l) => s > l.sLip - 9 && s < l.sLip - 1.8) : null;
+      if (ld && this.popKickers && this.style > 0.35) {
+        if (this.ledgeFor !== ld.sLip) {
+          this.ledgeFor = ld.sLip;
+          this.ledgeTrick = this.tricks ? { spin: this.rng() < 0.5 ? 0 : this.rng() < 0.5 ? -1 : 1, grab: 1 + Math.floor(this.rng() * 4) } : null;
+        }
+        inp.jump = true;
+        inp.x = this.ledgeTrick ? this.ledgeTrick.spin : clamp(inp.x, -0.2, 0.2);
+        this.trick = this.ledgeTrick;
+      }
     } else if (r.mode === MODE.AIR) {
       const a = r.air;
       const td = a && a.t > 0.1 ? r.predictTouchdown() : null;

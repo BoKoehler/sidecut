@@ -55,7 +55,9 @@ test('trees and rocks stay off the run', () => {
     assert.ok(trees.length > 200, `${code} only ${trees.length} trees`);
     for (const t of trees) {
       const rc = c.runCoords(t.x, t.z);
-      assert.ok(Math.abs(rc.u) >= 1.15, `${code} tree on the run at s=${t.z.toFixed(0)} u=${rc.u.toFixed(2)}`);
+      // glades let trees into the run edges, but the middle of the run stays clear
+      const minU = 1.15 - 0.46 * c.gladeAt(rc.s);
+      assert.ok(Math.abs(rc.u) >= Math.min(minU, 1.15) - 0.02 && Math.abs(rc.u) >= 0.7, `${code} tree on the run at s=${t.z.toFixed(0)} u=${rc.u.toFixed(2)}`);
     }
   }
 });
@@ -117,6 +119,35 @@ test('every kicker lands softly across its design speed range', () => {
     }
   }
   assert.ok(jumps > 150);
+});
+
+test('natural drops: a full rider lands every one, popped or not', () => {
+  let drops = 0;
+  for (const code of seeds(20, 'drops')) {
+    const c = generateCourse(code);
+    for (const l of c.ledges) {
+      drops++;
+      for (const [tuck, pop] of [[false, false], [true, false], [true, true]]) {
+        const rng = makeRng(code + tuck + pop);
+        const r = new Rider(c, { rng: rng.next });
+        const s0 = l.sLip - 150;
+        r.spawn(s0, 0, c.speedAtS(s0));
+        const b = new Bot(r, { rng: rng.next, tricks: false, style: 0, tuck, weave: 0 });
+        let worst = 0;
+        for (let t = 0; t < 30 && r.pos.z < l.sLand + 40; t += 1 / 120) {
+          const inp = b.update(1 / 120);
+          if (pop) { const dist = l.sLip - r.pos.z; inp.jump = dist > 2 && dist < 2 + r.speed * 0.35; }
+          r.step(inp, 1 / 120);
+          for (const e of r.drainEvents()) {
+            assert.notEqual(e.type, 'crash', `${code} drop@${l.sLip.toFixed(0)} tuck=${tuck} pop=${pop}: crashed (${e.reason})`);
+            if (e.type === 'land' && r.pos.z > l.sLip) worst = Math.max(worst, e.efh);
+          }
+        }
+        assert.ok(worst < LANDING.hardEFH, `${code} drop@${l.sLip.toFixed(0)} tuck=${tuck} pop=${pop}: EFH ${worst.toFixed(2)}`);
+      }
+    }
+  }
+  assert.ok(drops >= 6, `only ${drops} drops in 20 courses`);
 });
 
 test('autopilot rides 25 random courses top to bottom without NaN', () => {

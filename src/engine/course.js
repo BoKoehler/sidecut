@@ -35,6 +35,71 @@ const NAME_ADJ = ['Lower', 'Upper', 'Lost', 'Sleepy', 'Crooked', 'Lazy', 'Wild',
 const NAME_NOUN = ['Pine', 'Fox', 'Owl', 'Elk', 'Marmot', 'Raven', 'Moose', 'Hare', 'Lynx', 'Spruce', 'Bear', 'Ptarmigan', 'Larch', 'Juniper', 'Badger', 'Wolverine'];
 const NAME_PLACE = ['Chute', 'Bowl', 'Glade', 'Gully', 'Ridge', 'Run', 'Hollow', 'Basin', 'Line', 'Trail', 'Draw', 'Cirque'];
 
+// ------------------------------------------------------------ natural drops
+// A cat-track drop: a near-flat bench, a rounded rollover of radius R, then a
+// straight landing pitched at phi. Slow riders roll over it; fast ones fly it.
+// We pick the shape that flies furthest while every no-pop speed up to vHi
+// lands at an equivalent fall height under 1.3 m, a good ollie (3 m/s) at
+// vHi under 2.9 m and a maxed one (3.6 m/s) under 3.4 m.
+function stepProfile(gb, R, phi, Ll) {
+  const ph = [];
+  for (let p = gb * DEG; p < phi * DEG; p += DS / R) ph.push(p);
+  const roll = ph.length;
+  for (let i = 0, n = Math.ceil(Ll / DS); i < n; i++) ph.push(phi * DEG);
+  const ys = [0];
+  for (let i = 0; i < ph.length; i++) ys.push(ys[i] - Math.tan(ph[i]) * DS);
+  return { ph, ys, gb, roll };
+}
+function stepFly(d, v, pop, xStart = 0) {
+  const th = -d.gb * DEG, n = d.ph.length;
+  const slope = (x) => { const i = Math.floor(x / DS); return i < 0 ? d.gb * DEG : i >= n ? d.ph[n - 1] : d.ph[i]; };
+  const surf = (x) => {
+    const i = Math.floor(x / DS);
+    if (i < 0) return x * Math.tan(th);
+    if (i >= n) return d.ys[n] - (x - n * DS) * Math.tan(d.ph[n - 1]);
+    return d.ys[i] + (d.ys[i + 1] - d.ys[i]) * (x / DS - i);
+  };
+  let x = xStart, sp = v, air = pop > 0, vx = 0, vy = 0, y = surf(xStart), x0 = xStart, ta = 0;
+  if (air) { vx = v * Math.cos(th) - pop * Math.sin(th); vy = v * Math.sin(th) + pop * Math.cos(th); }
+  const h = 0.004;
+  for (let i = 0; i < 12000; i++) {
+    if (!air) {
+      const p0 = slope(x), k = (slope(x + DS) - p0) / DS;
+      if (sp * sp * k > G * Math.cos(p0) * 0.98) { air = true; x0 = x; y = surf(x); vx = sp * Math.cos(p0); vy = -sp * Math.sin(p0); continue; }
+      sp += G * Math.sin(p0) * h; x += sp * Math.cos(p0) * h;
+      if (x > n * DS) return { efh: 0, x, dist: 0 };
+    } else {
+      vy -= G * h; x += vx * h; y += vy * h; ta += h;
+      if (ta > 0.05 && y <= surf(x)) {
+        const p = slope(x), vn = -(vx * Math.sin(p) + vy * Math.cos(p));
+        return { efh: Math.max(0, vn) ** 2 / (2 * G), x, dist: x - x0 };
+      }
+    }
+  }
+  return { efh: 99, x, dist: 0 };
+}
+function stepDownDesign(gb, vHi) {
+  let best = null;
+  for (const R of [10, 13, 16, 20, 25, 32, 40]) for (const phi of [14, 16, 18, 20, 22, 25, 28, 31, 34]) {
+    const prof = stepProfile(gb, R, phi, 80);
+    // a good ollie (3 m/s) and a maxed one (3.6 m/s), popped just before the lip
+    const pop = stepFly(prof, vHi, 3.0, -1.8);
+    if (pop.efh > 2.9) continue;
+    const popMax = stepFly(prof, vHi, 3.6, -1.8);
+    if (popMax.efh > 3.4) continue;
+    let worst = 0;
+    for (let v = vHi; v > 3 && worst <= 1.3; v -= 1.25) worst = Math.max(worst, stepFly(prof, v, 0).efh);
+    if (worst > 1.3) continue;
+    const f = stepFly(prof, vHi, 0);
+    if (!best || f.dist > best.dist) best = { R, phi, dist: f.dist, far: popMax.x, worst, pop: pop.efh, popMax: popMax.efh, rollLen: prof.roll * DS };
+  }
+  if (!best) {
+    const prof = stepProfile(gb, 40, 14, 80);
+    best = { R: 40, phi: 14, dist: 0, far: stepFly(prof, vHi, 3.6, -1.8).x, worst: 0, pop: 0, popMax: 0, rollLen: prof.roll * DS };
+  }
+  return best;
+}
+
 export function randomCourseCode(rand = Math.random) {
   return WORDS_A[Math.floor(rand() * WORDS_A.length)] + '-' + String(100 + Math.floor(rand() * 900));
 }
@@ -68,10 +133,11 @@ export function generateCourse(codeIn) {
   // turning is the fastest realistic arrival, so landings are built to fit it.
   const sim = { v2: 0 };
   const dragK = RIDER.airDensity * RIDER.cdaUpright / RIDER.mass;
-  const advanceSpeed = (st, len, grade) => {
+  const dragTuck = RIDER.airDensity * RIDER.cdaTuck / RIDER.mass;
+  const advanceSpeed = (st, len, grade, k = dragK) => {
     for (let i = 0; i < len; i += 1) {
       const step = Math.min(1, len - i);
-      st.v2 += step * (2 * G * (Math.sin(grade) - SNOW.muGroomed * Math.cos(grade)) - dragK * st.v2);
+      st.v2 += step * (2 * G * (Math.sin(grade) - SNOW.muGroomed * Math.cos(grade)) - k * st.v2);
       if (st.v2 < 0.5) st.v2 = 0.5;
     }
   };
@@ -84,7 +150,7 @@ export function generateCourse(codeIn) {
 
   const length = rng.int(1650, 2100);
   const sections = [];
-  let parks = 0;
+  let parks = 0, ledges = 0;
   let last = 'start';
   while (s < length - 170) {
     const remaining = length - s;
@@ -92,19 +158,26 @@ export function generateCourse(codeIn) {
     const parkReady = s > 160 && last === 'cruise';
     if (parkReady && parks === 0 && remaining > 760 && (s > 360 || rng.chance(0.4))) kind = 'park';
     else if (parkReady && parks === 1 && remaining > 600 && rng.chance(0.55)) kind = 'park';
+    else if ((last === 'cruise' || last === 'steep') && ledges < 2 && s > 220 && remaining > 420 && rng.chance(0.34)) kind = 'ledge';
     else if (last === 'steep') kind = 'cruise';
     else kind = rng.chance(0.42) ? 'steep' : 'cruise';
 
     if (kind === 'cruise') {
       const len = rng.int(110, 190), gr = rng.range(13, 17.5);
-      const seg = add(len, gr, rng.range(16, 24), 'cruise');
+      const seg = add(len, gr, rng.range(16, 24), 'cruise', { v0: Math.sqrt(sim.v2), glade: s > 260 && rng.chance(0.4) });
       advanceSpeed(sim, len, gr * DEG);
+      seg.v1 = Math.sqrt(sim.v2);
       sections.push(seg);
     } else if (kind === 'steep') {
       const len = rng.int(70, 120), gr = rng.range(19, 24);
-      const seg = add(len, gr, rng.range(18, 24), 'steep');
+      const seg = add(len, gr, rng.range(18, 24), 'steep', { v0: Math.sqrt(sim.v2) });
       advanceSpeed(sim, len, gr * DEG);
+      seg.v1 = Math.sqrt(sim.v2);
       sections.push(seg);
+    } else if (kind === 'ledge') {
+      buildLedge();
+      ledges++;
+      kind = 'cruise';
     } else {
       buildPark(parks === 0);
       parks++;
@@ -133,6 +206,46 @@ export function generateCourse(codeIn) {
       if (!best || err < best.err) best = { len, grade: gd, err };
     }
     return best;
+  }
+
+  // ------------------------------------------------------------------ ledges
+  // A cat track across the run that drops off a natural rollover (see
+  // stepDownDesign). The bench is sized so the straight-line speed at the lip
+  // lands in the design window, and a cruise pitch follows the landing.
+  function buildLedge() {
+    // Size the bench so even a rider who tucked all the way in (less drag
+    // than the upright estimate: measured ~1.2x the speed) reaches the lip
+    // inside the design window. Drag does most of the braking at speed.
+    const vT = rng.range(17, 21);
+    const vInTuck = Math.sqrt(sim.v2) * 1.14;
+    let gb = 3, Lb = 20, vTuck = 0, bestErr = 1e9;
+    for (const g of [2, 2.5, 3, 4, 5]) for (const L of [20, 26, 32, 40, 48, 56, 64, 72, 80]) {
+      const st = { v2: vInTuck * vInTuck };
+      advanceSpeed(st, L, g * DEG, dragTuck);
+      const v = Math.sqrt(st.v2);
+      const err = Math.max(0, v - vT) + Math.max(0, vT - 2 - v) + L * 0.012;
+      if (err < bestErr) { bestErr = err; gb = g; Lb = L; vTuck = v; }
+    }
+    gb += rng.range(-0.3, 0.3);
+    const bench = add(Lb, gb, 14, 'bench');
+    advanceSpeed(sim, Lb, gb * DEG);
+    const vHi = Math.min(28, Math.max(vTuck, Math.sqrt(sim.v2)) + 1.2);
+    const d = stepDownDesign(gb, vHi);
+    const sLip = s;
+    const grades = [];
+    for (let p = gb * DEG; p < d.phi * DEG; p += DS / d.R) grades.push(p);
+    const straight = Math.max(12, d.far + 8 - grades.length * DS) + 10;   // + room for the next blend
+    for (let i = 0, n = Math.ceil(straight / DS); i < n; i++) grades.push(d.phi * DEG);
+    const len = grades.length * DS;
+    add(len, d.phi, 0.5, 'ledge', { gradeArr: Float32Array.from(grades), gradeStep: DS, gEnd: d.phi * DEG });
+    advanceSpeed(sim, d.rollLen, (gb + d.phi) * 0.5 * DEG);
+    advanceSpeed(sim, len - d.rollLen, d.phi * DEG);
+    sections.push({ kind: 'ledge', s0: bench.s0, s1: s, sLip, vHi, phi: d.phi, R: d.R, gb, sLand: sLip + d.far, design: d });
+    const lenC = rng.int(90, 150), gr = rng.range(13, 16.5);
+    const seg = add(lenC, gr, 10, 'cruise', { v0: Math.sqrt(sim.v2) });
+    advanceSpeed(sim, lenC, gr * DEG);
+    seg.v1 = Math.sqrt(sim.v2);
+    sections.push(seg);
   }
 
   // ------------------------------------------------------------------ parks
@@ -480,7 +593,7 @@ export function generateCourse(codeIn) {
   const calm = (sv) => {
     while (segIdx < segs.length - 1 && sv >= segs[segIdx].s1) segIdx++;
     const k = segs[segIdx].kind;
-    return k === 'approach' || k === 'drop' || k === 'runout' || k === 'garden' ? 0 : 1;
+    return k === 'approach' || k === 'drop' || k === 'runout' || k === 'garden' || k === 'bench' || k === 'ledge' ? 0 : 1;
   };
   for (let i = 0; i < N; i++) { const sv = S_MIN + i * DS; const g = gradeAt(sv); gradeT[i] = g + 0.6 * DEG * noise.noise1(sv / 37 + 400) * calm(sv); }
   elevT[0] = 380;
@@ -496,6 +609,14 @@ export function generateCourse(codeIn) {
     let m = 0;
     for (const sec of sections) if (sec.kind === 'park') m = Math.max(m, smoothstep(sec.s0 - 40, sec.s0, sv) * (1 - smoothstep(sec.s1, sec.s1 + 40, sv)));
     parkMask[i] = m;
+  }
+  // glades: tree islands reach into the edges of some cruise sections
+  const gladeT = new Float32Array(N);
+  for (let i = 0; i < N; i++) {
+    const sv = S_MIN + i * DS;
+    let m = 0;
+    for (const sec of sections) if (sec.glade) m = Math.max(m, smoothstep(sec.s0 + 10, sec.s0 + 40, sv) * (1 - smoothstep(sec.s1 - 40, sec.s1 - 10, sv)));
+    gladeT[i] = m;
   }
   const headT = new Float32Array(N), cxT = new Float64Array(N), wT = new Float32Array(N), bowlT = new Float32Array(N), wallT = new Float32Array(N);
   const phase = rng.range(0, 500);
@@ -555,15 +676,22 @@ export function generateCourse(codeIn) {
   for (const sec of sections) {
     if (sec.kind !== 'cruise' && sec.kind !== 'steep') continue;
     const len = sec.s1 - sec.s0;
+    // a crest of curvature k throws you off above v = sqrt(g / k): keep that
+    // above the fastest straight-line speed here, so rollers pump and only
+    // launch when you pop them yourself
+    const v = Math.max(8, sec.v0 || 0, sec.v1 || 0) + 1;
     if (sec.kind === 'cruise' && len > 90 && rng.chance(0.65)) {
-      const lam = rng.range(11, 16), n = rng.int(3, 5), A = rng.range(0.45, 0.9);
+      const lam = rng.range(14, 22), n = rng.int(3, 5);
+      const A = Math.min(rng.range(0.5, 1.1), 0.8 * G * lam * lam / (2 * Math.PI * Math.PI * v * v));
       const s0 = sec.s0 + rng.range(25, Math.max(26, len - n * lam - 20));
-      features.push({ type: 'rollers', s0, s1: s0 + n * lam, lam, A });
+      if (A > 0.25 && s0 + n * lam < sec.s1 - 10) features.push({ type: 'rollers', s0, s1: s0 + n * lam, lam, A });
     }
     const nh = rng.int(0, 3);
     for (let i = 0; i < nh; i++) {
       const sc = sec.s0 + rng.range(20, len - 20);
-      features.push({ type: 'sidehit', s0: sc - 12, s1: sc + 12, sc, side: rng.chance(0.5) ? -1 : 1, H: rng.range(0.9, 1.6) });
+      const L = rng.range(8, 12);
+      const H = Math.min(rng.range(0.9, 1.6), 0.4 * G * L * L / (v * v));
+      if (H > 0.4) features.push({ type: 'sidehit', s0: sc - 2.6 * L, s1: sc + 2.6 * L, sc, L, side: rng.chance(0.5) ? -1 : 1, H });
     }
   }
 
@@ -617,7 +745,7 @@ export function generateCourse(codeIn) {
         return f.A * ph * ph * (1 - smoothstep(0.62, 0.95, Math.abs(u)));
       }
       case 'sidehit': {
-        const du = (u - f.side * 0.93) * w / 3.2, ds = (sv - f.sc) / 5.5;
+        const du = (u - f.side * 0.93) * w / 3.2, ds = (sv - f.sc) / f.L;
         const r2 = du * du + ds * ds;
         return r2 > 9 ? 0 : f.H * Math.exp(-r2);
       }
@@ -732,11 +860,14 @@ export function generateCourse(codeIn) {
         if (z < S_MIN + 30 || z > S_MAX - 30) continue;
         runCoords(x, z, tc);
         const au = Math.abs(tc.u);
-        if (au < 1.18) continue;
+        const gl = interp(gladeT, z);
+        const inner = 1.18 - 0.46 * gl;
+        if (au < inner) continue;
         if (z < startS + 25 && z > startS - 30 && Math.abs(tc.d) < tc.w * 1.5) continue; // keep the start hut clear
         const clump = 0.5 + 0.5 * noise.simplex2(x / 48 + 9, z / 48 - 4);
         const far = Math.abs(tc.d) > 150 ? 1 - smoothstep(150, 230, Math.abs(tc.d)) : 1;
-        const density = smoothstep(1.18, 1.75, au) * (0.25 + 0.7 * clump) * far;
+        let density = smoothstep(1.18, 1.75, au) * (0.25 + 0.7 * clump) * far;
+        if (au < 1.18) density = Math.max(density, gl * 0.4 * (0.35 + 0.65 * clump) * smoothstep(inner, inner + 0.1, au));
         if (r > density) continue;
         const kind = hash2(i, j, treeSeed + 3);
         if (kind < 0.07) {
@@ -813,7 +944,9 @@ export function generateCourse(codeIn) {
     heightAt, normalAt, featureHeightAt, runCoords: (x, z, out) => runCoords(x, z, out || { s: 0, d: 0, u: 0, w: 1, head: 0 }),
     elevAt, centerX: cxAt, headingAt: (sv) => interp(headT, sv), halfWidthAt: (sv) => interp(wT, sv),
     gradeAtS: (sv) => interp(gradeT, sv),
-    isGroomed: (x, z) => Math.abs(runCoords(x, z, rc).u) < 1.04,
+    isGroomed: (x, z) => Math.abs(runCoords(x, z, rc).u) < 1.04 - 0.3 * interp(gladeT, z),
+    gladeAt: (sv) => interp(gladeT, sv),
+    ledges: sections.filter((x) => x.kind === 'ledge'),
     treesInRect: cachedTrees, runPoint, safeS, inKickerZone, speedAtS,
     noise,
   };
