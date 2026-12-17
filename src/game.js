@@ -23,10 +23,10 @@ const BOT_NAMES = ['Pika', 'Wren', 'Moose', 'Tern', 'Vole', 'Lynx', 'Hare'];
 
 // What the renderer needs to draw a rider, from local physics or the network.
 export class Avatar {
-  constructor(game, { id, name, color, local = false, rider = null, bot = null }) {
-    this.id = id; this.name = name; this.color = color; this.local = local;
+  constructor(game, { id, name, color, fit = 0, local = false, rider = null, bot = null }) {
+    this.id = id; this.name = name; this.color = color; this.fit = fit; this.local = local;
     this.rider = rider; this.bot = bot;
-    this.model = new RiderModel({ colorIndex: color, name, showTag: !local });
+    this.model = new RiderModel({ colorIndex: color, name, fit, showTag: !local });
     this.model.toeSign = rider ? rider.toeSign : -1;
     this.tracks = new Tracks();
     this.joints = new Float32Array(JOINT_COUNT * 3);
@@ -134,9 +134,9 @@ export class Game {
   }
 
   // ------------------------------------------------------------ riders
-  addLocal({ name, color, stance, realism }) {
+  addLocal({ name, color, fit = 0, stance, realism }) {
     const rider = new Rider(this.course, { stance, realism, rng: makeRng(hashString(name + Date.now())).next });
-    const a = new Avatar(this, { id: 'me', name, color, local: true, rider });
+    const a = new Avatar(this, { id: 'me', name, color, fit, local: true, rider });
     this.local = a;
     this.avatars.set('me', a);
     this.toStart(a);
@@ -149,7 +149,7 @@ export class Game {
       const rng = makeRng(hashString('bot' + i + this.course.code));
       const rider = new Rider(this.course, { stance: i % 2 ? 'goofy' : 'regular', realism: 1, rng: rng.next });
       const bot = new Bot(rider, { weave: 4 + i * 3, style: rng.next(), rng: rng.next, popKickers: true, tricks: true, tuck: i === 0 });
-      const a = new Avatar(this, { id: 'bot' + i, name: BOT_NAMES[i % BOT_NAMES.length], color: (this.local ? this.local.color + 1 + i : i) % 8, rider, bot });
+      const a = new Avatar(this, { id: 'bot' + i, name: BOT_NAMES[i % BOT_NAMES.length], color: (this.local ? this.local.color + 1 + i : i) % 8, fit: hashString('fit' + i), rider, bot });
       this.avatars.set(a.id, a);
       a.slot = i + 1;
       this.toStart(a);
@@ -180,7 +180,7 @@ export class Game {
 
   addRemote(id, info) {
     if (this.avatars.has(id)) return this.avatars.get(id);
-    const a = new Avatar(this, { id, name: info.name || 'friend', color: info.color | 0 });
+    const a = new Avatar(this, { id, name: info.name || 'friend', color: info.color | 0, fit: info.fit >>> 0 });
     a.model.toeSign = info.stance === 'goofy' ? 1 : -1;
     this.avatars.set(id, a);
     return a;
@@ -389,7 +389,7 @@ export class Game {
     const n = c.normalAt(bp.x, bp.z, { x: 0, y: 1, z: 0 });
     this._n = this._n || new THREE.Vector3();
     this._n.set(n.x, n.y, n.z);
-    a.model.update(a.jv, v.mode === 'crash' ? null : v.q, dt, { y: gy, n: this._n });
+    a.model.update(a.jv, v.mode === 'crash' ? null : v.q, dt, { y: gy, n: this._n }, v.vel);
     // someone else's rider right in the lens: step out of the shot instead of filling it
     if (!a.local) a.model.setVisible(this.camera.position.distanceToSquared(v.pos) > 1.6 * 1.6);
     // spray + tracks

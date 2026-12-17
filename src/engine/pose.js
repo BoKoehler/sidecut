@@ -56,6 +56,7 @@ export class PoseSolver {
     this.bx = new V3(); this.by = new V3(); this.bz = new V3();
     this.toe = new V3(); this.up = new V3(); this.ax = new V3(); this.fwd = new V3();
     this.hipF = new V3(); this.hipB = new V3(); this.tmp = new V3(); this.tmp2 = new V3(); this.pole = new V3();
+    this.ins = new V3(); this.reach = new V3();
   }
 
   // p: { boardPos, boardQuat, legLen, bodyUp, fore, twist, grab, grabAmt, armsOut, tuck, toeSign, vel, dt }
@@ -125,6 +126,20 @@ export class PoseSolver {
       else if (p.grab === 3) { g.addScaled(bz, 0.66); hand = hf; }                          // nose
       else { g.addScaled(bz, -0.66); hand = hb; }                                          // tail
       hand.x += (g.x - hand.x) * p.grabAmt; hand.y += (g.y - hand.y) * p.grabAmt; hand.z += (g.z - hand.z) * p.grabAmt;
+    }
+    // deep carve: the inside hand reaches for the snow (front hand ahead on a
+    // toeside turn, back hand trailing on a heelside one)
+    if (p.carve > 0.05 && p.n) {
+      const ins = this.ins.copy(up).addScaled(p.n, -up.dot(p.n));
+      const lean = ins.len();
+      const k = p.carve * clamp((lean - 0.35) / 0.35, 0, 1);
+      if (k > 0) {
+        const toeTurn = ins.dot(toe) > 0;
+        const hand = toeTurn ? hf : hb;
+        const g = this.reach.copy(p.boardPos).addScaled(p.n, 0.12)
+          .addScaled(toe, toeTurn ? 0.55 : -0.5).addScaled(bz, toeTurn ? 0.2 : -0.2);
+        hand.x += (g.x - hand.x) * k; hand.y += (g.y - hand.y) * k; hand.z += (g.z - hand.z) * k;
+      }
     }
     this.pole.copy(spine).scale(-0.6).addScaled(face, -0.3).addScaled(ax, 0.5);
     twoBone(j[J.shoulderF], hf, L_UPPER, L_FORE, this.pole, j[J.elbowF], j[J.handF]);

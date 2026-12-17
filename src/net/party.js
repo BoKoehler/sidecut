@@ -22,7 +22,7 @@ export const cleanPartyCode = (c) => String(c || '').toUpperCase().replace(/[^A-
 export class Party {
   constructor({ code, me, local = false, hosting = false }) {
     this.code = code;
-    this.me = me;                 // { name, color, stance }
+    this.me = me;                 // { name, color, fit, stance }
     this.local = local;
     this.uid = Math.random().toString(36).slice(2, 10);
     this.hosting = hosting;       // whoever opened the party claims host
@@ -58,7 +58,7 @@ export class Party {
       const fresh = !this.members.has(peer);
       const m = this.members.get(peer) || { status: 'here' };
       Object.assign(m, {
-        uid: String(d.uid || peer).slice(0, 16), name: String(d.name || 'friend').slice(0, 14), color: (d.color | 0) % 8,
+        uid: String(d.uid || peer).slice(0, 16), name: String(d.name || 'friend').slice(0, 14), color: (d.color | 0) % 8, fit: (Number(d.fit) || 0) >>> 0,
         stance: d.stance === 'goofy' ? 'goofy' : 'regular', claim: !!d.host,
       });
       this.members.set(peer, m);
@@ -105,7 +105,7 @@ export class Party {
     return this;
   }
 
-  hello() { return { uid: this.uid, name: this.me.name, color: this.me.color, stance: this.me.stance, host: this.hosting, v: 1 }; }
+  hello() { return { uid: this.uid, name: this.me.name, color: this.me.color, fit: this.me.fit >>> 0, stance: this.me.stance, host: this.hosting, v: 1 }; }
   sayHello() { if (this.room) this.room.send('hello', this.hello()); }
 
   // The host is whoever opened the party. If they leave, the rider with the

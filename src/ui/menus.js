@@ -163,6 +163,8 @@ export class Menus {
       sw.appendChild(b);
     });
     s.appendChild(h('div', { class: 'row' }, h('span', { class: 'lab' }, 'jacket'), sw));
+    s.appendChild(h('div', { class: 'row' }, h('span', { class: 'lab' }, 'fit'),
+      h('div', { class: 'opts' }, h('button', { class: 'opt', 'data-sfx': 'click', onclick: () => a.updateSettings({ fit: Math.floor(Math.random() * 1e9) }) }, 'shuffle outfit'))));
     s.appendChild(h('div', { class: 'row' }, h('span', { class: 'lab' }, 'stance'),
       options([['regular', 'regular'], ['goofy', 'goofy']], st.stance, (v) => a.updateSettings({ stance: v }))));
     s.appendChild(h('div', { class: 'hint' }, 'regular: left foot forward. goofy: right foot forward.'));

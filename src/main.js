@@ -49,7 +49,7 @@ function loadCourse(code) {
 }
 
 loadCourse(params.get('course') ? normalizeCode(params.get('course')) : randomCourseCode());
-game.addLocal({ name: settings.name, color: settings.color, stance: settings.stance, realism: settings.realism });
+game.addLocal({ name: settings.name, color: settings.color, fit: settings.fit, stance: settings.stance, realism: settings.realism });
 game.frozen = true;
 game.chase.mode = 'orbit';
 game.start(kb);
@@ -71,9 +71,9 @@ const app = {
     if ('stance' in patch) { me.rider.setStance(settings.stance); me.model.toeSign = me.rider.toeSign; }
     if ('realism' in patch) me.rider.setRealism(settings.realism);
     if ('quality' in patch) game.resize();
-    if ('color' in patch) rebuildLocalModel();
-    if (party && ('color' in patch || 'name' in patch || 'stance' in patch)) {
-      Object.assign(party.me, { name: settings.name, color: settings.color, stance: settings.stance });
+    if ('color' in patch || 'fit' in patch) rebuildLocalModel();
+    if (party && ('color' in patch || 'fit' in patch || 'name' in patch || 'stance' in patch)) {
+      Object.assign(party.me, { name: settings.name, color: settings.color, fit: settings.fit, stance: settings.stance });
       party.sayHello();
     }
   },
@@ -123,7 +123,7 @@ function rebuildLocalModel() {
   const me = game.local;
   game.scene.remove(me.model.group, me.model.shadowRoot);
   me.model.dispose();
-  me.model = new RiderModel({ colorIndex: settings.color, name: settings.name, showTag: false });
+  me.model = new RiderModel({ colorIndex: settings.color, name: settings.name, fit: settings.fit, showTag: false });
   me.model.toeSign = me.rider.toeSign;
   me.color = settings.color;
   game.scene.add(me.model.group, me.model.shadowRoot);
@@ -203,7 +203,7 @@ async function openParty(code, hosting) {
   if (party) party.leave();
   for (const a of [...game.avatars.values()]) if (!a.rider) game.removeRemote(a.id);
   game.setBots(0);
-  party = new Party({ code, me: { name: settings.name, color: settings.color, stance: settings.stance }, local: params.get('net') === 'local', hosting });
+  party = new Party({ code, me: { name: settings.name, color: settings.color, fit: settings.fit, stance: settings.stance }, local: params.get('net') === 'local', hosting });
   if (hosting) party.courseCode = game.course.code;
   const u = new URL(location.href); u.searchParams.set('party', code); history.replaceState(null, '', u);
   state = 'lobby';
@@ -250,7 +250,7 @@ function wireParty(p) {
   });
   p.on('update', ({ peer, m }) => {
     const a = game.avatars.get(peer);
-    if (a && (a.color !== m.color || a.name !== m.name)) { game.removeRemote(peer); game.addRemote(peer, m); }
+    if (a && (a.color !== m.color || a.name !== m.name || a.fit !== m.fit)) { game.removeRemote(peer); game.addRemote(peer, m); }
   });
   p.on('leave', ({ peer, m }) => {
     game.removeRemote(peer);
@@ -430,6 +430,6 @@ if (params.get('play')) app.rideSolo();
 if (params.get('slow')) game.timeScale = Math.max(0.05, Math.min(1, +params.get('slow') || 1));
 if (params.get('at')) {
   const s = +params.get('at');
-  setTimeout(() => { countdown = null; game.frozen = false; setState('ride'); game.local.rider.spawn(s, 0, game.course.speedAtS(s) * 0.8); game.chase.snap(); }, 60);
+  setTimeout(() => { countdown = null; hud.message(null); game.frozen = false; setState('ride'); game.local.rider.spawn(s, 0, game.course.speedAtS(s) * 0.8); game.chase.snap(); }, 60);
 }
 window.__app = { app, menus, hud, get party() { return party; }, get state() { return state; } };

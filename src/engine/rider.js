@@ -54,7 +54,7 @@ export class Rider {
     this.pivotYaw = 0;            // smoothed rider-driven yaw (skids, slashes, pivots)
     this.charge = 0; this.jumpHeld = false; this.spinPre = 0; this.flipPre = 0; this.rollPre = 0;
     this.coyote = 0;              // seconds since leaving the ground (late pop window)
-    this.tuck = 0; this.fore = 0; this.twist = 0; this.armsOut = 0.3;
+    this.tuck = 0; this.fore = 0; this.twist = 0; this.armsOut = 0.3; this.carveAmt = 0;
     this.grab = 0; this.grabAmt = 0; this.lastGrab = 0;
     this.mode = MODE.RIDE;
     this.switchRiding = false;
@@ -314,6 +314,7 @@ export class Rider {
     this.fore = approach(this.fore, press * 0.85 - brake * 0.35, dt * 4);
     this.twist = lerp(this.twist, -this.spinPre * 0.95 - sign(this.edge) * sigma * 0.15 * engage, damp(8, dt));
     this.armsOut = lerp(this.armsOut, 0.18 + 0.35 * this.skid + 0.25 * engage + 0.6 * this.wobble, damp(5, dt));
+    this.carveAmt = lerp(this.carveAmt, engage * smoothstep(9, 16, speed) * (1 - this.tuck) * (1 - this.skid), damp(4, dt));
     this.wobble = approach(this.wobble, 0, dt * 1.5);
     this.grab = 0; this.grabAmt = approach(this.grabAmt, 0, dt * 8);
     // body leans with the net force: snow reaction + centripetal (balance)
@@ -845,6 +846,7 @@ export class Rider {
       boardPos: this.boardPos, boardQuat: this.q, legLen: this.legLen, bodyUp: this.bodyUp,
       fore: this.fore, twist: this.twist, grab: this.grab, grabAmt: this.grabAmt, armsOut: this.armsOut,
       tuck: this.tuck, toeSign: this.toeSign, vel: this.vel, dt,
+      n: this.n, carve: this.mode === MODE.RIDE ? this.carveAmt : 0,
     };
   }
   solvePose(dt) { this.poseSolver.solve(this.poseParams(dt)); }

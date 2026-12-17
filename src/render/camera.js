@@ -58,16 +58,19 @@ export class ChaseCamera {
     const air = t.mode === 'air' ? Math.max(0, t.airHeight - 0.3) : 0;
     this.airAmt = (this.airAmt || 0) + (Math.min(air, 4) - (this.airAmt || 0)) * (1 - Math.exp(-(air > (this.airAmt || 0) ? 2.5 : 4) * dt));
     const A = this.airAmt;
-    const dist = 3.9 + Math.min(sp, 25) * 0.055 + A * 0.55;
+    // offsets are relative to the rider, so the camera never trails further
+    // behind at speed: springs only smooth changes of heading and height
+    const dist = 3.8 + Math.min(sp, 25) * 0.07 + A * 0.55;
     const height = 1.3 + Math.min(sp, 25) * 0.016;
-    const desired = this._t.copy(t.pos).addScaledVector(this.heading, -dist);
-    desired.y = t.pos.y + height - A * 0.62;
-    if (t.mode === 'crash') desired.y += 0.8;
-    const lookAt = this._d.copy(t.pos).addScaledVector(this.heading, 3.5 + A * 0.4);
-    lookAt.y = t.pos.y + 0.15 - Math.min(0.6, sp * 0.015) - A * 0.28;
+    const off = this._t.copy(this.heading).multiplyScalar(-dist);
+    off.y = height - A * 0.62 + (t.mode === 'crash' ? 0.8 : 0);
+    const lookOff = this._d.copy(this.heading).multiplyScalar(3.5 + A * 0.4);
+    lookOff.y = 0.15 - Math.min(0.6, sp * 0.015) - A * 0.28;
 
     if (!this.init) {
-      this.pos.copy(desired); this.vel.set(0, 0, 0); this.look.copy(lookAt); this.lookVel.set(0, 0, 0);
+      this.off = (this.off || new THREE.Vector3()).copy(off); this.vel.set(0, 0, 0);
+      this.lookOff = (this.lookOff || new THREE.Vector3()).copy(lookOff); this.lookVel.set(0, 0, 0);
+      this.py = t.pos.y + off.y;
       this.init = true;
     }
     // critically damped springs
@@ -78,14 +81,15 @@ export class ChaseCamera {
       v.set(vx, vy, vz);
       x.addScaledVector(v, dt);
     };
-    // follow tightly on the ground; a little looser vertically
-    const w = t.mode === 'crash' ? 5 : 6.2;
-    const yTarget = desired.y;
-    desired.y = this.pos.y; // vertical handled separately
-    spring(this.pos, this.vel, desired, w);
-    const ky = 1 - Math.exp(-(t.mode === 'air' ? 3.0 : 5.5) * dt);
-    this.pos.y += (yTarget - this.pos.y) * ky;
-    spring(this.look, this.lookVel, lookAt, 7.5);
+    spring(this.off, this.vel, off, t.mode === 'crash' ? 5 : 6.2);
+    spring(this.lookOff, this.lookVel, lookOff, 7.5);
+    // height: on the snow the camera rides along with the rider's own climb or
+    // drop and only smooths out bumps; in the air it holds back so the rider
+    // climbs the frame
+    if (t.mode !== 'air') this.py += t.vel.y * dt;
+    this.py += (t.pos.y + off.y - this.py) * (1 - Math.exp(-(t.mode === 'air' ? 3.0 : 5.5) * dt));
+    this.pos.set(t.pos.x + this.off.x, this.py, t.pos.z + this.off.z);
+    this.look.copy(t.pos).add(this.lookOff);
 
     // keep clear of the snow (and trees don't matter: we're on the piste)
     const gy = this.course.heightAt(this.pos.x, this.pos.z) + 0.9;

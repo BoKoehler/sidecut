@@ -8,6 +8,7 @@ export function loadSettings() {
   const def = {
     name: ANIMALS[Math.floor(Math.random() * ANIMALS.length)],
     color: Math.floor(Math.random() * 8),
+    fit: Math.floor(Math.random() * 1e9),   // outfit seed
     stance: 'regular',
     realism: 1,            // 0 real, 1 balanced, 2 arcade
     bots: 2,
