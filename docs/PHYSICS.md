@@ -65,6 +65,20 @@ A flat base grips very little, an engaged edge a lot, and powder sits in
 between. Pressing S is a deliberate skid (a speed check), with the board
 slashed sideways.
 
+## Steering with a keyboard
+
+A key is either down or up, but a rider's weight isn't. Rolling from a flat
+board onto an edge is a whole-body movement: knees, hips and shoulders, and it
+takes a moment. So A and D don't set the edge angle directly. They set where
+your weight *wants* to be, and a critically damped spring moves it there (no
+overshoot, no wobble). At speed it takes about 0.6 s to roll fully onto an
+edge, a bit quicker when you're nearly stopped. A held key carves a deep turn,
+a tap gives a small lean for a gentle line change, and letting go settles you
+back flat. The numbers are in `FEEL` in `config.js` **[tune]**.
+
+The rider's direction comes from the edge and the board's arc, never straight
+from the key. That's what removes the twitchy, "on rails" feel.
+
 ## Going fast
 
 - **Snow friction.** A waxed base on snow has a kinetic friction coefficient of
@@ -132,6 +146,11 @@ travel:
 Landing while still holding a grab is always sketchy. The "feel" setting scales
 these limits a little.
 
+Riders spot their landing and make small corrections on the way down. Sidecut
+copies that: on the way down, when you're nearly lined up with the snow and not
+pressing a rotation key, the board eases into line with it, even mid-spin. The
+"feel" setting decides how strong that is, and **real** keeps it small.
+
 ## Courses
 
 Every course comes from a code like `OWL-482`. The code seeds the generator, so
@@ -143,22 +162,93 @@ along a winding fall line, with a valley carved around it. The generator
 simulates a rider's speed down the whole run with the same friction and drag as
 the engine, so it knows how fast you'll arrive at each feature.
 
-Kickers are **tabletops designed for the speeds that can actually arrive**:
+### Jump lines
 
-- The lip height (1.0–1.7 m) and takeoff angle (13–18°) are picked first, then
-  the circular transition is sized to match.
-- The landing is shaped with the **constant equivalent fall height** method
-  from Petrone et al. (2017). The generator marches down from the knuckle and,
-  at each point, picks the slope that gives a rider landing there the same
-  0.75 m EFH. Short, medium and long jumpers all get the same soft landing.
-- The landing continues until even a full pop at the top approach speed is
-  down, then blends into a run-out.
+A park is a jump line, a rail and box garden, or both. Jump lines are built the
+way real parks build them:
 
-The test suite (`tests/engine.test.js`) checks that the terrain is finite and
-continuous on 60 random courses, that every kicker's landing stays soft across
-its whole design speed window, that rails and boxes sit just above the snow,
-and that an autopilot rider (pressing keys like a player would) gets from the
-top to the bottom of 25 random courses with almost no crashes.
+- **Small, medium and large tables side by side**, row after row, so you can
+  pick your size and stay in your lane.
+
+  | size | lip | takeoff | clears the table from | fastest takeoff (at most) |
+  |------|-----|---------|-----------------------|----------------------|
+  | S    | 0.75–0.95 m | 14–17° | ~25 km/h | ~43 km/h |
+  | M    | 1.3–1.6 m   | 19–23° | ~35 km/h | ~49 km/h |
+  | L    | 1.9–2.35 m  | 24–27.5° | ~43 km/h | ~53 km/h |
+
+- **One landing hill shared by all three lanes.** The hill is shaped for the
+  biggest jump with the **constant equivalent fall height** method from
+  Petrone, Cognolato, McNeil & Hubbard (2017). The generator marches down from
+  the knuckle and, at each point, picks the slope that gives a rider landing
+  there the same soft impact (about 1 m EFH, under the 1.5 m limit). Short,
+  medium and long jumpers all land equally softly.
+- **Smaller tables sit further down the hill**, each with its knuckle where the
+  hill has dropped to that table's deck height. That keeps the three decks level
+  with each other and the landings shared.
+- **Speed windows are checked by simulation.** The generator flies riders off
+  every lip across its speed window, with and without a pop, and narrows the
+  window until no speed in it lands hard. The run above a line is pitched so the big lane
+  gets its speed straight-lining. The smaller lanes need a speed check, like a
+  real park. A speed gauge on the HUD shows whether you're too slow, in the
+  window, or too fast for the lane you're lined up on.
+
+### Rail and box garden
+
+Three lanes of jibs on a steady, mellow pitch: boxes, wide and long boxes,
+round rails, fat tubes, flat-downs, down-flat-downs and kinks. Each is a
+polyline of segments, so you grind a kinked rail through its bends. Entry ramps
+are real snow you ride up.
+
+### Natural terrain
+
+Outside the park, the mountain has its own features:
+
+- **Cat-track drops.** A near-flat bench crosses the run, then the snow rolls
+  over a rounded edge onto a steep straight landing. Slow riders roll over it;
+  fast riders fly it. The bench length and pitch are chosen so that the speed
+  arriving at the lip falls in a known window, even for a rider who tucked all
+  the way in. The rollover radius and landing pitch are then picked by a grid
+  search: a rider rolling off without popping, one popping normally, and one
+  popping as hard as possible from just before the lip must all land under the
+  safe impact limits. Drops get a DROP sign, flags at the lip and an orange dye
+  line across it, because a blind rollover hides what's below.
+- **Rollers and side hits you can pump.** A rider leaves the snow on a crest
+  when v²·κ (speed squared times the curvature) exceeds g·cos(slope). Each
+  roller's height is sized from its length and the speed through it so that
+  v²·κ stays under 0.8 g: you feel light and can pump it, but you only leave the
+  ground if you pop. Side hits on the run edges are sized the same way.
+- **Glades.** On some cruising pitches, islands of trees reach into the edges of
+  the run. The snow there is ungroomed powder: slower and softer. The middle of the run always stays open.
+
+### Tests
+
+The test suite (`tests/engine.test.js`) checks that:
+
+- the terrain is finite and continuous on 60 random courses, and never pitches
+  flat or uphill;
+- trees stay off the run (only glades reach in, and never into the middle);
+- rails and boxes sit just above the snow;
+- every kicker's landing stays soft across its whole design speed window;
+- a full simulated rider (upright, tucked, and tucked with a pop) lands every
+  natural drop on 20 courses without crashing;
+- an autopilot rider, pressing keys like a player would, gets from the top to
+  the bottom of 25 random courses.
+
+## The body and the camera
+
+The rider's clothes are cut like baggy park outerwear: pants, sleeves and
+jacket are tubes rebuilt every frame along the skeleton, so knees and elbows
+bend through the fabric, and fixed fold noise gives creases. When you crouch,
+the jacket's hem rests on your thighs. It twists between the hip line and the
+shoulder line as the upper body counter-rotates, the way riders wind up
+before a spin. The head turns toward where you're travelling, within the
+range a neck can turn. In a deep carve, the inside hand reaches down toward
+the snow.
+
+The chase camera follows on springs set relative to the rider, not to a point
+in the world. A world-space spring falls behind by about 2v/ω, roughly 7 m at
+80 km/h, which makes a fast rider tiny on screen. A relative spring holds the
+same framing at any speed.
 
 ## Sources
 

@@ -4,7 +4,8 @@ A snowboarding game for you and your friends, drawn in ink on paper.
 
 Every mountain is generated from a short code like `OWL-482`. Share a party
 code, everyone drops in on the same mountain, and you race to the bottom
-while scoring tricks off kickers, rails and boxes. It runs in the browser with
+while scoring tricks off small, medium and large jump lines, a rail and box
+garden, and natural drops and rollers. It runs in the browser with
 nothing to install and no server to pay for.
 
 The riding runs on its own physics engine: real sidecut carving, skids that
@@ -39,8 +40,17 @@ and the research behind each choice, is in [docs/PHYSICS.md](docs/PHYSICS.md).
 R puts you back at the last safe spot, and Esc pauses. Arrow keys work in
 place of WASD.
 
+Steering leans your weight in rather than snapping: hold A or D to roll
+onto an edge and carve, tap for a small line change.
+
+When you line up on a jump, a speed gauge shows whether you're too slow, in the
+window, or too fast for that size. Drops are marked with a DROP sign and orange
+flags at the lip. Pop just before the lip to fly them, or roll off.
+
 Under **settings → feel** you can pick **real** (no in-air steering assist,
-stricter landings, twitchy rails), **balanced**, or **arcade**.
+stricter landings, twitchy rails), **balanced**, or **arcade**. **Shuffle
+outfit** gives you a new jacket, pants, headwear and goggles; your friends see
+it too.
 
 ## Playing with friends
 
