@@ -220,9 +220,17 @@ async function openParty(code, hosting) {
   if (!party || party.code !== code) return;
   setState('lobby');
   menus.show('lobby');
+  // No relay reachable after a few seconds: say so instead of waiting forever.
+  setTimeout(() => {
+    if (!party || party.code !== code || party.members.size || !party.room || !party.room.relays) return;
+    if (party.room.relays().open === 0) {
+      party.error = 'can\'t reach the matchmaking servers from this network. try home wi-fi or a phone hotspot.';
+      menus.updateLobby();
+    }
+  }, 8000);
   if (!hosting) {
     setTimeout(() => {
-      if (party && party.code === code && party.members.size === 0) {
+      if (party && party.code === code && party.members.size === 0 && !party.error) {
         party.error = 'nobody here yet. double-check the code. some school and office networks block peer-to-peer games.';
         menus.updateLobby();
       }

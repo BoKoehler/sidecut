@@ -13,7 +13,7 @@ export async function openRoom(code, { local = false } = {}) {
 }
 
 async function trysteroRoom(code) {
-  const { joinRoom } = await import('trystero');
+  const { joinRoom, getRelaySockets } = await import('trystero');
   const room = joinRoom({ appId: APP_ID, identity: 'none' }, 'party-' + code);
   const [sendMsg, getMsg] = pair(room.makeAction('msg'));
   const [sendSt, getSt] = pair(room.makeAction('st'));
@@ -36,6 +36,13 @@ async function trysteroRoom(code) {
     onJoin(fn) { joinFns.push(fn); },
     onLeave(fn) { leaveFns.push(fn); },
     peers: () => [...peers],
+    // how many matchmaking relays we actually reached (0 = probably a blocked network)
+    relays() {
+      try {
+        const socks = Object.values(getRelaySockets ? getRelaySockets() : {});
+        return { open: socks.filter((ws) => ws && ws.readyState === 1).length, total: socks.length };
+      } catch { return { open: -1, total: 0 }; }
+    },
     leave() { try { room.leave(); } catch { /* already gone */ } },
   };
 }
@@ -95,6 +102,7 @@ function localRoom(code) {
     onJoin(fn) { joinFns.push(fn); },
     onLeave(fn) { leaveFns.push(fn); },
     peers: () => [...seen.keys()],
+    relays: () => ({ open: 1, total: 1 }),
     leave() { bye(); clearInterval(beat); window.removeEventListener('pagehide', bye); ch.close(); },
   };
 }
