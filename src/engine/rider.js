@@ -96,6 +96,13 @@ export class Rider {
     this.events.push({ type: 'spawn', s });
   }
 
+  // A shove off the start deck: a couple of skating strides' worth of speed.
+  push(v = 4.2) {
+    if (this.mode !== MODE.RIDE) return;
+    this.vel.addScaled(this.heading, v);
+    this.events.push({ type: 'push' });
+  }
+
   // Back on your feet after a crash or a reset: a little behind where you were.
   respawn(sHint) {
     const c = this.course;
@@ -107,6 +114,7 @@ export class Rider {
   // input: { x: -1..1 (A/D), y: -1..1 (W/S), q: -1..1 (Q/E), jump, tuck, grab: 0-4 }
   step(input, dt) {
     this.time += dt;
+    if (this.grindCool) { this.grindCool.t -= dt; if (this.grindCool.t <= 0) this.grindCool = null; }
     if (input.respawn && this.mode !== MODE.CRASH) { this.respawn(this.lastSafeS); this.events.push({ type: 'reset' }); }
     this.qPrev.copy(this.q);
     if (this.mode === MODE.RIDE) this.stepGround(input, dt);
@@ -373,8 +381,23 @@ export class Rider {
     const flipAxis = new V3().crossVectors(UP, travel).normalize();
     const rollAxis = new V3().crossVectors(toe, by).normalize();
 
-    // rotation already happening on the snow (e.g. the kicker's transition) carries over
-    const w = new V3().copy(this.wGround).scale(AIR.lipPitchCarry);
+    // Spin and roll already happening on the snow carry over (a carve's yaw, an
+    // edge change). Pitch is different: on a ramp the snow's own curvature (and
+    // the lip, where the surface drops away) would throw the rider end over end.
+    // Riders manage pitch at takeoff instead, rotating just enough that the board
+    // meets the landing slope at touchdown. The flight itself is ballistic (the
+    // assumption jump-design research builds landings around: Petrone et al.
+    // 2017), so we predict the touchdown and set the pitch rate to match it.
+    const w = new V3().copy(this.wGround);
+    w.addScaled(flipAxis, -w.dot(flipAxis)).scale(AIR.lipPitchCarry);
+    const pred = this.predictTouchdown();
+    if (pred) {
+      // signed angle (about flipAxis) that brings the board's up onto the landing normal
+      const cr = tmpB.crossVectors(by, pred.n);
+      const ang = Math.atan2(cr.dot(flipAxis), clamp(by.dot(pred.n), -1, 1));
+      const matched = this.rz.pitchMatch != null ? this.rz.pitchMatch : 0.9;
+      w.addScaled(flipAxis, clamp(ang / Math.max(pred.t, 0.25), -2.5, 2.5) * matched);
+    }
     // wind-up: arrows held while crouched preload rotation (most rotation is made before takeoff)
     w.addScaled(by, -this.spinPre * AIR.windupSpinRate);
     w.addScaled(flipAxis, this.flipPre * AIR.windupFlipRate);
@@ -392,6 +415,19 @@ export class Rider {
     this.grindExit = false;
     this.spinPre = this.flipPre = this.rollPre = 0;
     this.events.push({ type: 'takeoff', popped });
+  }
+
+  // Ballistic flight from the current state until the board meets the snow.
+  // Returns { t, n } (time and the snow normal there) or null if it's far off.
+  predictTouchdown() {
+    const c = this.course, h = 1 / 60;
+    let x = this.boardPos.x, y = this.boardPos.y, z = this.boardPos.z;
+    let vx = this.vel.x, vy = this.vel.y, vz = this.vel.z;
+    for (let t = h; t < 6; t += h) {
+      vy -= G * h; x += vx * h; y += vy * h; z += vz * h;
+      if (t > 0.05 && y <= c.heightAt(x, z)) return { t, n: c.normalAt(x, z, new V3()) };
+    }
+    return null;
   }
 
   groundAngularVelocity(dt) {
@@ -602,6 +638,7 @@ export class Rider {
     const B = this.boardPos;
     for (const g of c.grindables) {
       if (B.z < g.a.z - 2 || B.z > g.b.z + 2) continue;
+      if (this.grindCool && this.grindCool.id === g.id) continue;   // just came off this one
       const ab = tmpA.set(g.b.x - g.a.x, g.b.y - g.a.y, g.b.z - g.a.z);
       const len = ab.len();
       const dir = ab.scale(1 / len);
@@ -692,6 +729,7 @@ export class Rider {
     if (off || end || popOff) {
       this.events.push({ type: 'grindEnd', kind: gr.kind, time: gr.time, dist: gr.dist, fell: off, popped: popOff, press: this.fore });
       this.grind = null;
+      this.grindCool = { id: g.id, t: 0.45 };
       this.mode = MODE.AIR;
       if (popOff) this.vel.y += POP.minImpulse + 0.6;
       else this.vel.y += 0.4;

@@ -103,6 +103,7 @@ export class TrickTracker {
     for (const e of events) {
       if (e.type === 'land') {
         if (e.airtime < 0.32 && !e.popped) continue;           // just a bump
+        if (e.airtime < 0.2) continue;                         // a hop, not an ollie
         if (e.quality === 'crash') continue;
         const t = this.nameAir(e);
         const q = { stomped: 1.25, clean: 1, sketchy: 0.55 }[e.quality];

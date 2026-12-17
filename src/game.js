@@ -82,6 +82,8 @@ export class Game {
     this.listeners = {};
     this.paused = false;
     this.frozen = false;     // held at the start gate (race countdown)
+    this.timeScale = 1;      // < 1 for slow motion (debug / replays)
+    this.frameMs = 16;
     this.keyboard = null;
     this.flash = 0;
     this.fade = 0;
@@ -102,6 +104,7 @@ export class Game {
     this.canvas.style.width = w + 'px'; this.canvas.style.height = h + 'px';
     this.renderer.setViewport(0, 0, this.canvas.width, this.canvas.height);
     this.pipeline.scale = this.settings.quality === 'low' ? 0.7 : 1;
+    this.pipeline.setSamples(this.settings.quality === 'low' ? 0 : 4);
     this.pipeline.setSize(w, h, dpr);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
@@ -148,16 +151,24 @@ export class Game {
       const bot = new Bot(rider, { weave: 4 + i * 3, style: rng.next(), rng: rng.next, popKickers: true, tricks: true, tuck: i === 0 });
       const a = new Avatar(this, { id: 'bot' + i, name: BOT_NAMES[i % BOT_NAMES.length], color: (this.local ? this.local.color + 1 + i : i) % 8, rider, bot });
       this.avatars.set(a.id, a);
-      rider.spawn(this.course.startS - 6 - i * 4, (i % 2 ? -1 : 1) * (3 + i * 2), 0);
+      a.slot = i + 1;
+      this.toStart(a);
       a.delay = 1.5 + i * 1.8;
     }
+  }
+
+  // Where a rider stands on the start deck: rows of five, side by side.
+  gateSpot(slot = 0) {
+    const row = Math.floor(slot / 5), col = slot % 5;
+    return { s: this.course.startS - 4 - row * 2.6, d: [0, 2.2, -2.2, 4.4, -4.4][col] };
   }
 
   // Put a rider on the start deck and reset their run.
   toStart(a) {
     const c = this.course;
+    const g = this.gateSpot(a.slot);
     a.rider.course = c;
-    a.rider.spawn(c.startS - 4, 0, 0);
+    a.rider.spawn(g.s, g.d, 0);
     a.rider.lastSafeS = c.startS;
     a.tracker && a.tracker.reset();
     a.tracks.reset();
@@ -198,7 +209,11 @@ export class Game {
     a.prevQ.copy(a.q);
     let input = a.input;
     if (a.bot) {
-      if (a.delay > 0) { a.delay -= dt; input = { x: 0, y: 0, q: 0, jump: false, tuck: false, grab: 0 }; }
+      if (a.delay > 0) {
+        a.delay -= dt;
+        input = { x: 0, y: 0, q: 0, jump: false, tuck: false, grab: 0 };
+        if (a.delay <= 0) r.push(3.6);
+      }
       else input = a.bot.update(dt);
     }
     r.step(input, dt);
@@ -247,8 +262,9 @@ export class Game {
     let dt = (now - this.last) / 1000;
     this.last = now;
     if (!(dt > 0)) dt = 0;
-    dt = Math.min(dt, 0.1);
-    this.fps += (1 / Math.max(dt, 1e-3) - this.fps) * 0.05;
+    this.fps += (1 / Math.max(Math.min(dt, 0.1), 1e-3) - this.fps) * 0.05;
+    if (dt > 0 && dt < 1) this.frameMs += (dt * 1000 - this.frameMs) * 0.04;   // real frame time, for auto quality
+    dt = Math.min(dt, 0.1) * this.timeScale;
     this.time += dt;
     if (!this.course) return;
 
@@ -308,7 +324,8 @@ export class Game {
   holdAtGate(a) {
     const r = a.rider;
     a.prevJoints.set(a.joints);
-    r.spawn(this.course.startS - 4, 0, 0);
+    const g = this.gateSpot(a.slot);
+    r.spawn(g.s, g.d, 0);
     r.solvePose(PHYS_DT);
     r.drainEvents();
     a.capture(a.joints);
@@ -372,6 +389,8 @@ export class Game {
     this._n = this._n || new THREE.Vector3();
     this._n.set(n.x, n.y, n.z);
     a.model.update(a.jv, v.mode === 'crash' ? null : v.q, dt, { y: gy, n: this._n });
+    // someone else's rider right in the lens: step out of the shot instead of filling it
+    if (!a.local) a.model.setVisible(this.camera.position.distanceToSquared(v.pos) > 1.6 * 1.6);
     // spray + tracks
     riderSpray(this.spray, a, v, dt);
     const onSnow = v.mode === 'ride' && bp.y - gy < 0.25;

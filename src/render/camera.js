@@ -32,15 +32,18 @@ export class ChaseCamera {
     const cam = this.cam;
     const sp = Math.hypot(t.vel.x, t.vel.z);
     if (this.mode === 'orbit') {
-      this.orbitT += dt * 0.06;
-      const r = 13;
-      const p = this._t.set(t.pos.x + Math.sin(this.orbitT) * r, t.pos.y + 4.5, t.pos.z + Math.cos(this.orbitT) * r - 2);
-      const gy = this.course.heightAt(p.x, p.z) + 2;
+      // title shot: drift in front of the rider, who sits right of centre
+      this.orbitT += dt * 0.09;
+      const a = Math.sin(this.orbitT) * 0.75;           // swing across the front
+      const r = 6.2;
+      const p = this._t.set(t.pos.x + Math.sin(a) * r, t.pos.y + 0.5, t.pos.z + Math.cos(a) * r);
+      const gy = this.course.heightAt(p.x, p.z) + 1.2;
       if (p.y < gy) p.y = gy;
       cam.position.copy(p);
       cam.up.copy(UP);
-      cam.lookAt(t.pos.x, t.pos.y + 0.6, t.pos.z);
-      cam.fov = 50; cam.updateProjectionMatrix();
+      cam.lookAt(t.pos.x, t.pos.y + 0.9, t.pos.z);
+      cam.rotateY(0.24);                                   // pan left: rider ends up on the right
+      if (cam.fov !== 48) { cam.fov = 48; cam.updateProjectionMatrix(); }
       this.init = false;
       return;
     }
@@ -50,14 +53,18 @@ export class ChaseCamera {
       const k = 1 - Math.exp(-(t.mode === 'air' ? 1.2 : 3.2) * dt);
       this.heading.lerp(want, k).normalize();
     }
-    const dist = 3.5 + Math.min(sp, 25) * 0.04;
+    // in the air the camera hangs back and stays low, so the rider climbs the
+    // frame and you can see the landing coming
+    const air = t.mode === 'air' ? Math.max(0, t.airHeight - 0.3) : 0;
+    this.airAmt = (this.airAmt || 0) + (Math.min(air, 4) - (this.airAmt || 0)) * (1 - Math.exp(-(air > (this.airAmt || 0) ? 2.5 : 4) * dt));
+    const A = this.airAmt;
+    const dist = 3.5 + Math.min(sp, 25) * 0.04 + A * 0.55;
     const height = 1.45 + Math.min(sp, 25) * 0.018;
     const desired = this._t.copy(t.pos).addScaledVector(this.heading, -dist);
-    desired.y = t.pos.y + height;
-    if (t.mode === 'air') desired.y = t.pos.y + height - Math.min(1.2, t.airHeight * 0.25);
+    desired.y = t.pos.y + height - A * 0.62;
     if (t.mode === 'crash') desired.y += 0.8;
-    const lookAt = this._d.copy(t.pos).addScaledVector(this.heading, 3.5);
-    lookAt.y = t.pos.y + 0.15 - Math.min(0.6, sp * 0.015);
+    const lookAt = this._d.copy(t.pos).addScaledVector(this.heading, 3.5 + A * 0.4);
+    lookAt.y = t.pos.y + 0.15 - Math.min(0.6, sp * 0.015) - A * 0.28;
 
     if (!this.init) {
       this.pos.copy(desired); this.vel.set(0, 0, 0); this.look.copy(lookAt); this.lookVel.set(0, 0, 0);
@@ -72,7 +79,7 @@ export class ChaseCamera {
       x.addScaledVector(v, dt);
     };
     // follow tightly on the ground; a little looser vertically
-    const w = t.mode === 'crash' ? 3 : 9;
+    const w = t.mode === 'crash' ? 5 : 9;
     const yTarget = desired.y;
     desired.y = this.pos.y; // vertical handled separately
     spring(this.pos, this.vel, desired, w);
@@ -97,7 +104,7 @@ export class ChaseCamera {
     cam.up.copy(UP);
     cam.lookAt(this.look);
     cam.rotateZ(this.roll);
-    const fovT = 58 + Math.min(1, sp / 28) * 12;
+    const fovT = 58 + Math.min(1, sp / 28) * 12 + A * 1.5;
     this.fov += (fovT - this.fov) * (1 - Math.exp(-2 * dt));
     if (Math.abs(cam.fov - this.fov) > 0.01) { cam.fov = this.fov; cam.updateProjectionMatrix(); }
   }

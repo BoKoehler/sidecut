@@ -247,7 +247,9 @@ export function sprayMaterial() {
         vW = wp.xyz;
         vec4 mv = viewMatrix * wp;
         vLife = aLife; vSeed = aSeed;
-        gl_PointSize = aSize * uScale / max(0.5, -mv.z) * (0.4 + 0.6 * aLife);
+        // a clump right by the lens would fill the screen: cap it, and fade it out
+        gl_PointSize = min(aSize * uScale / max(0.5, -mv.z) * (0.4 + 0.6 * aLife), uScale * 0.16);
+        vLife *= smoothstep(0.6, 1.6, -mv.z);
         gl_Position = projectionMatrix * mv;
       }`,
     fragmentShader: /* glsl */`

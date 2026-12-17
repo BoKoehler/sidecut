@@ -250,13 +250,18 @@ function buildJib(course, group, g) {
   const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), dir);
   const parts = [];
   if (g.kind === 'box') {
-    const top = new THREE.BoxGeometry(g.width, 0.06, len); top.translate(0, -0.03, 0);
-    parts.push(colorize(top, '#ebe6dc'));
+    // painted top with dark coping along both edges, so it reads from behind
+    const top = new THREE.BoxGeometry(g.width * 0.84, 0.06, len); top.translate(0, -0.03, 0);
+    parts.push(colorize(top, '#e2a73b'));
+    for (const sx of [-1, 1]) {
+      const cop = new THREE.BoxGeometry(g.width * 0.09, 0.07, len); cop.translate(sx * g.width * 0.455, -0.03, 0);
+      parts.push(colorize(cop, '#2b3040'));
+    }
     const body = new THREE.BoxGeometry(g.width * 0.96, g.h + 0.4, len * 0.995); body.translate(0, -0.06 - (g.h + 0.4) / 2, 0);
     parts.push(colorize(body, '#d9472b'));
   } else {
     const bar = new THREE.CylinderGeometry(0.04, 0.04, len, 8); bar.rotateX(Math.PI / 2);
-    parts.push(colorize(bar, '#3a4256'));
+    parts.push(colorize(bar, '#d9472b'));
     for (const t of [-0.42, 0, 0.42]) {
       const leg = new THREE.CylinderGeometry(0.03, 0.03, g.h + 0.4, 5); leg.translate(0, -(g.h + 0.4) / 2, t * len);
       parts.push(colorize(leg, '#2b3040'));

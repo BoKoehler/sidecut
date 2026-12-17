@@ -131,6 +131,12 @@ export class InkPipeline {
     this.postCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   }
 
+  setSamples(n) {
+    if (this.colorRT.samples === n) return;
+    this.colorRT.samples = n;
+    this.colorRT.dispose();          // reallocated on the next render
+  }
+
   setSize(w, h, dpr) {
     const W = Math.max(4, Math.floor(w * dpr * this.scale)), H = Math.max(4, Math.floor(h * dpr * this.scale));
     this.colorRT.setSize(W, H);

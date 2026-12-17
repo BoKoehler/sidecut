@@ -67,8 +67,8 @@ export function generateCourse(codeIn) {
   add(150, 27, 0, 'top');              // the peak behind the start hut
   add(50, 7, 14, 'start');              // start deck (s = 0 at its end)
   const startS = s - 8;
-  add(45, 10, 10, 'start');
-  advanceSpeed(sim, 45, 10 * DEG);
+  add(40, 13, 10, 'start');            // the drop: short and steep so the run gets going
+  advanceSpeed(sim, 40, 13 * DEG);
 
   const length = rng.int(1500, 1950);
   const sections = [];

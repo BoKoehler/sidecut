@@ -77,7 +77,7 @@ export const AIR = {
   // Real riders can only redistribute momentum, so 'realistic' mode keeps
   // this small. [tune]
   airControl: { spin: 9.0, flip: 7.0, roll: 7.0 },
-  // fraction of the board's pitch rate on the ramp carried into the air [tune]
+  // fraction of the board's spin/roll rate on the snow carried into the air [tune]
   lipPitchCarry: 0.35,
 };
 
@@ -102,9 +102,10 @@ export const GRIND = {
 
 // Realism presets scale the forgiving bits. 0 = sim, 1 = default, 2 = arcade.
 export const REALISM = [
-  { name: 'real', airControl: 0.3, landingForgive: 0.85, edgeCatch: 1.0, autoLevel: 0.0 },
-  { name: 'balanced', airControl: 1.0, landingForgive: 1.0, edgeCatch: 0.6, autoLevel: 0.6 },
-  { name: 'arcade', airControl: 1.7, landingForgive: 1.35, edgeCatch: 0.0, autoLevel: 1.4 },
+  // pitchMatch: how well the rider sets takeoff pitch to meet the landing (1 = perfectly)
+  { name: 'real', airControl: 0.3, landingForgive: 0.85, edgeCatch: 1.0, autoLevel: 0.0, pitchMatch: 0.85 },
+  { name: 'balanced', airControl: 1.0, landingForgive: 1.0, edgeCatch: 0.6, autoLevel: 0.6, pitchMatch: 0.95 },
+  { name: 'arcade', airControl: 1.7, landingForgive: 1.35, edgeCatch: 0.0, autoLevel: 1.4, pitchMatch: 1.0 },
 ];
 
 export const PHYS_HZ = 120;

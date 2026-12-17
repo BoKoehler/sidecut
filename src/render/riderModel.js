@@ -174,9 +174,11 @@ export class RiderModel {
       ctx.strokeStyle = '#1f2433'; ctx.lineWidth = 4; ctx.stroke();
       letter(ctx, name.slice(0, 12), W / 2, H / 2 + 2, 36, rnd, { weight: 700, color: '#f4eee0' });
     });
-    const sm = new THREE.SpriteMaterial({ map: tex, depthTest: true, depthWrite: false, sizeAttenuation: true });
+    // fixed size on screen (a little paper label)
+    const sm = new THREE.SpriteMaterial({ map: tex, depthTest: true, depthWrite: false, sizeAttenuation: false, transparent: true });
     this.tag = new THREE.Sprite(sm);
-    this.tag.scale.set(1.1, 0.34, 1);
+    this.tag.scale.set(0.15, 0.047, 1);
+    this.tag.center.set(0.5, 0);
     this.tag.layers.set(LAYER_NO_OUTLINE);
     this.group.add(this.tag);
   }
@@ -265,7 +267,7 @@ export class RiderModel {
       this.board.quaternion.setFromRotationMatrix(this._m);
     }
 
-    if (this.tag) this.tag.position.copy(head).y += 0.55;
+    if (this.tag) this.tag.position.copy(head).y += 0.3;
 
     // shadow on the snow
     if (ground) {
