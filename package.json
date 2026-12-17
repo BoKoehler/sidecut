@@ -1,0 +1,11 @@
+{
+  "name": "sidecut",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A hand-inked multiplayer snowboarding game with a research-based riding engine.",
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/*.test.js",
+    "serve": "python3 -m http.server 8080"
+  }
+}
