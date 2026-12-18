@@ -8,10 +8,16 @@ while scoring tricks off small, medium and large jump lines, a rail and box
 garden, and natural drops and rollers. It runs in the browser with
 nothing to install and no server to pay for.
 
-The riding runs on its own physics engine: real sidecut carving, skids that
-scrub speed, a crouch-and-pop ollie, spins wound up before takeoff, landings
-graded by how hard you hit, and a ragdoll when you don't make it. How it works,
-and the research behind each choice, is in [docs/PHYSICS.md](docs/PHYSICS.md).
+The riding runs on its own physics engine, and the same simulation runs the
+whole time, on snow, in the air and on rails. The board touches the world
+through contact points along its edges, your legs soak up the hits, and your
+body balances over the push from the snow. It gives you real sidecut carving,
+skids that scrub speed, a crouch-and-pop ollie, spins wound up before takeoff,
+grinds that carry through kinks, landings graded by how hard you hit, and a
+ragdoll when you don't make it. Riders wear baggy outfits that move: hems
+swing, pants flap in the wind, and hood strings and ponytails stream behind
+you. How it works, and the research behind each choice, is in
+[docs/PHYSICS.md](docs/PHYSICS.md).
 
 ## Controls (keyboard)
 
