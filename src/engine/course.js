@@ -308,7 +308,7 @@ export function generateCourse(codeIn) {
     const big = L.reduce((a, b) => (b.H > a.H ? b : a));
     // straight-line speed at the knuckle line: enough for the biggest lane;
     // the smaller lanes need a speed check, like a real line
-    const vT = big.size === 'L' ? rng.range(15.0, 15.6) : rng.range(13.6, 14.2);
+    const vT = big.size === 'L' ? rng.range(15.5, 16.1) : rng.range(14.0, 14.6);
     const La = Math.ceil(big.Lr + big.T + 0.5 + rng.range(22, 28));
     const slow = chooseSlowdown([30, 45, 60, 80, 100, 130, 160, 200], [2.5, 3, 3.5, 4, 5, 6], La, ga, vT);
     add(slow.len, slow.grade, row === 0 ? 18 : 10, row === 0 ? 'mellow' : 'runout');
@@ -319,7 +319,11 @@ export function generateCourse(codeIn) {
       const st = { v2: sim.v2 };
       advanceSpeed(st, l.sRamp - sA, ga);
       l.vApp = Math.sqrt(st.v2);
-      l.vTake = Math.sqrt(Math.max(4, st.v2 - 2 * G * (l.H - l.Lr * Math.tan(ga))));
+      // up the ramp: the climb, plus snow friction under the transition's
+      // extra load (v^2/R) and drag. v_lip^2 = v^2 (1 - rampA) - rampB.
+      l.rampA = (2 * SNOW.muGroomed / l.R + dragK) * l.Lr;
+      l.rampB = 2 * G * (l.H - l.Lr * Math.tan(ga)) + 2 * SNOW.muGroomed * G * l.Lr;
+      l.vTake = Math.sqrt(Math.max(4, st.v2 * (1 - l.rampA) - l.rampB));
       l.vRaw = l.vTake * 1.03 + 0.4;
       l.vHi = Math.min(l.vCap, l.vRaw);
     };
@@ -465,6 +469,7 @@ export function generateCourse(codeIn) {
         H: l.H, Hd: l.Hd, R: l.R, Lr: l.Lr, takeoff: l.th, ga,
         widthRamp: l.widthRamp, widthDeck: l.widthDeck, Ldrop: sMerge - l.sK,
         vHi: l.vHi, vLo: l.vLo, vSweet: l.vSweet, vRaw: l.vRaw, vApp: l.vApp, rise: l.H - l.Lr * Math.tan(ga),
+        rampA: l.rampA, rampB: l.rampB,
         // absolute surface, measured from the approach line at sRef
         Y: l.Y, y0: l.y0, sRef: sA + 12, yRef: yApp(sA + 12), g: null,
       });

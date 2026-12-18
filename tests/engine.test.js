@@ -217,7 +217,7 @@ test('carving follows sidecut geometry and balance', () => {
   const yawRate = yawSum / n;
   const e = Math.abs(r.edge), v = r.speed;
   const R = Math.max(7.6 * Math.cos(e), (v * v) / (9.81 * Math.tan(e)));
-  assert.ok(Math.abs(yawRate - v / R) / (v / R) < 0.4, `yaw ${yawRate.toFixed(2)} vs predicted ${(v / R).toFixed(2)}`);
+  assert.ok(Math.abs(yawRate - v / R) / (v / R) < 0.15, `yaw ${yawRate.toFixed(2)} vs predicted ${(v / R).toFixed(2)}`);
 });
 
 test('tricks get real names', () => {
@@ -230,4 +230,101 @@ test('tricks get real names', () => {
   assert.equal(t.nameAir({ ...base, spin: -Math.PI, switchStart: true }).name, 'Half Cab');
   assert.equal(t.nameAir({ ...base, spin: 0, roll: 2 * Math.PI }).name, 'Backflip');
   assert.match(t.nameAir({ ...base, spin: -2 * Math.PI, roll: 4 * Math.PI }).name, /Double Cork 360/);
+});
+
+test('one engine everywhere: nothing jumps through takeoffs, landings and grinds', () => {
+  // The same rigid body and contacts run on snow, in the air and on rails, so
+  // switching between them can't teleport the rider or snap its speed.
+  const prevP = new V3(), prevV = new V3();
+  let transitions = 0;
+  for (const code of ['OWL-482', 'ELK-100', 'FOX-777']) {
+    const c = generateCourse(code);
+    const rng = makeRng('bot' + code);
+    const r = new Rider(c, { rng: rng.next });
+    r.spawn(c.startS, 0, 3);
+    const bot = new Bot(r, { rng: rng.next });
+    for (let t = 0; t < 200 && r.pos.z < c.finishS; t += 1 / 120) {
+      prevP.copy(r.pos); prevV.copy(r.vel);
+      const m0 = r.mode, q0 = r.q.clone();
+      r.step(bot.update(1 / 120), 1 / 120);
+      const ev = r.drainEvents();
+      if (m0 === MODE.CRASH || r.mode === MODE.CRASH || ev.some((e) => e.type === 'spawn')) continue;
+      if (m0 !== r.mode) transitions++;
+      const where = `${code} s=${r.pos.z.toFixed(0)} ${m0}>${r.mode}`;
+      assert.ok(prevV.distanceTo(r.vel) < 1.5, `${where}: speed snapped by ${prevV.distanceTo(r.vel).toFixed(2)} m/s in one step`);
+      assert.ok(prevP.distanceTo(r.pos) < r.vel.len() / 120 + 0.05, `${where}: position jumped`);
+      const dq = 2 * Math.acos(Math.min(1, Math.abs(q0.x * r.q.x + q0.y * r.q.y + q0.z * r.q.z + q0.w * r.q.w)));
+      assert.ok(dq * 120 < 25, `${where}: orientation snapped`);
+    }
+  }
+  assert.ok(transitions > 20, `only ${transitions} mode changes`);
+});
+
+test('rails: lined up, a rider grinds every jib nearly end to end', () => {
+  let clean = 0, total = 0;
+  for (const code of ['OWL-482', 'ELK-100', 'FOX-777', 'MOSS-55']) {
+    const c = generateCourse(code);
+    for (const g of c.grindables) {
+      total++;
+      const r = new Rider(c, { rng: makeRng('j' + g.id).next });
+      const dx = g.b.x - g.a.x, dz = g.b.z - g.a.z, L = Math.hypot(dx, dz);
+      r.spawn(g.a.z - 16, c.runCoords(g.a.x - dx / L * 16, g.a.z - 16).d, 8.5);
+      let longest = 0, bad = false;
+      for (let t = 0; t < 6 && r.pos.z < g.b.z + 12 && r.mode !== MODE.CRASH; t += 1 / 120) {
+        const inp = { x: 0, y: 0, q: 0, jump: false, tuck: false, grab: 0 };
+        if (r.mode === MODE.GRIND) inp.x = Math.max(-1, Math.min(1, r.grind.balance * 2));
+        else if (r.mode === MODE.RIDE && r.pos.z < g.a.z) {
+          const back = Math.max(0, Math.min(14, g.a.z - r.pos.z - 4));
+          const tx = back < 3 ? g.b.x : g.a.x - dx / L * back, tz = back < 3 ? g.b.z : g.a.z - dz / L * back;
+          let err = Math.atan2(tx - r.pos.x, tz - r.pos.z) - Math.atan2(r.vel.x, r.vel.z);
+          err = Math.atan2(Math.sin(err), Math.cos(err));
+          inp.x = Math.max(-1, Math.min(1, -err * 2.6));
+        }
+        r.step(inp, 1 / 120);
+        for (const e of r.drainEvents()) {
+          if (e.type === 'grindEnd') { longest = Math.max(longest, e.dist); if (e.fell) bad = true; }
+          if (e.type === 'crash') bad = true;
+        }
+      }
+      if (!bad && longest > 0.8 * L) clean++;
+    }
+  }
+  assert.ok(clean >= total - 1, `${clean}/${total} jibs ridden clean`);
+});
+
+test('a speed check scrubs speed without falling', () => {
+  const c = generateCourse('OWL-482');
+  for (const [y, maxEnd] of [[-1, 2.0], [-0.45, 9.0]]) {
+    const k = c.kickers[0];
+    const r = new Rider(c, { rng: () => 0.5 });
+    r.spawn(k.sRamp - 60, k.d, 12);
+    for (let i = 0; i < 360; i++) {
+      r.step({ x: 0, y: i > 30 ? y : 0, q: 0, jump: false, tuck: false, grab: 0 }, 1 / 120);
+      for (const e of r.drainEvents()) assert.notEqual(e.type, 'crash', `crashed braking (${y})`);
+    }
+    assert.ok(r.speed < maxEnd, `brake ${y}: still at ${r.speed.toFixed(1)} m/s after 3 s`);
+  }
+});
+
+test('the course knows what a kicker ramp costs: lip speed matches its model', () => {
+  // The bot's speed check and the landing design both use the ramp model
+  // (climb + friction under the transition + drag). The engine must agree.
+  for (const code of ['OWL-482', 'ELK-100']) {
+    const c = generateCourse(code);
+    for (const k of c.kickers.slice(0, 6)) {
+      const r = new Rider(c, { rng: () => 0.5 });
+      r.spawn(k.sRamp - 30, k.d, c.speedAtS(k.sRamp - 30) * 0.85);
+      let vFoot = 0;
+      while (r.pos.z < k.sLip && r.mode !== MODE.CRASH) {
+        const tz = r.pos.z + 10, tx = c.runPoint(tz, k.d).x;
+        let err = Math.atan2(tx - r.pos.x, tz - r.pos.z) - Math.atan2(r.vel.x, r.vel.z);
+        err = Math.atan2(Math.sin(err), Math.cos(err));
+        r.step({ x: Math.max(-1, Math.min(1, -err * 2.6)), y: 0, q: 0, jump: false, tuck: false, grab: 0 }, 1 / 120);
+        r.drainEvents();
+        if (!vFoot && r.pos.z > k.sRamp) vFoot = r.speed;
+      }
+      const model = Math.sqrt(Math.max(0, vFoot * vFoot * (1 - k.rampA) - k.rampB));
+      assert.ok(Math.abs(r.vel.len() - model) < 1.0, `${code} ${k.size}: lip ${r.vel.len().toFixed(1)} vs model ${model.toFixed(1)} m/s`);
+    }
+  }
 });

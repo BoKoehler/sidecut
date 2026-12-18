@@ -61,6 +61,10 @@ export const LEGS = {
   restTuck: 0.66,
   min: 0.42,                // bottomed out
   max: 1.02,                // fully extended: board leaves snow beyond this
+  bendRate: 1.3,            // m/s: how fast the rider crouches or stands up
+  ease: 3.2,                // 1/s: ...slowing as the legs get there
+  yieldGap: 0.05,           // m: knees give under a hit, down to this far from the actual leg
+  yieldRate: 3.0,           // m/s
 };
 
 export const POP = {
@@ -69,6 +73,7 @@ export const POP = {
   minImpulse: 1.6,
   maxImpulse: 3.6,
   chargeTime: 0.38,
+  pushTime: 0.08,           // the legs drive the pop into the snow over this long
 };
 
 export const AIR = {
@@ -102,19 +107,53 @@ export const LANDING = {
   sketchyTilt: 55 * Math.PI / 180,
 };
 
+// The board touches the world only through points along its two edges (plus
+// the upturned tips). Snow is a compliant contact: groomed snow compresses a
+// centimetre or so under a rider, powder much more, and a planing board rides
+// higher the faster it goes. [lit-range, tune]
+export const CONTACT = {
+  stations: [-0.62, -0.31, 0, 0.31, 0.62],  // contact points along each edge (m from the waist)
+  tipZ: 0.76, tipLift: 0.035,                // upturned nose and tail
+  halfWaist: 0.125,                          // half the waist width; the sidecut widens it toward the tips
+  boardMass: 6,                              // board + boots + bindings, carried on the legs (kg)
+  substeps: 4,                               // 480 Hz inside each 120 Hz step
+  kGroomed: 9000, cGroomed: 100,             // per point (N/m, N s/m)
+  unload: 8,                                 // packed snow doesn't spring back: damping x this while lifting
+  kPowder: 1400, cPowder: 60, powderPlaneV: 9,
+  kRail: 30000, cRail: 350,
+  maxPoint: 12000,
+};
+
 export const GRIND = {
+  // Waxed base on a steel rail or plastic box top: low friction in every
+  // direction, so a crooked arrival or a lean slides you off. [tune]
   friction: 0.09,
-  snapBox: 0.42,       // lateral tolerance (m) to catch a box
-  snapRail: 0.26,
-  heightTol: 0.38,
+  footX: 0.14, footZ: 0.74,                  // the base's footprint a bar can rest under
+};
+
+// The rider's muscles: torques the body can put through the board, but only
+// while something pushes back. Ankles and knees hold an edge angle and a
+// pitch; hips pivot the board. Limits are what a person can produce. [tune]
+export const CONTROL = {
+  edgeK: 1400, edgeD: 210, edgeMax: 900,     // N m / rad, N m s / rad, N m
+  pitchK: 2200, pitchD: 280, pitchMax: 1100,
+  yawD: 18, yawMax: 160,
+  railYawK: 160,
+  balanceRate: 10,                           // 1/s: how quickly the body leans into the snow's push
+  balanceMaxRate: 4.5,                       // rad/s: fastest the body can re-lean
+  balanceLoss: 50 * Math.PI / 180,           // lean this far off the push and you go down
+  storeTime: 0.07,                           // s: wound-up rotation reaching the board after takeoff
 };
 
 // Realism presets scale the forgiving bits. 0 = sim, 1 = default, 2 = arcade.
 export const REALISM = [
   // pitchMatch: how well the rider sets takeoff pitch to meet the landing (1 = perfectly)
-  { name: 'real', airControl: 0.3, landingForgive: 0.85, edgeCatch: 1.0, autoLevel: 0.0, pitchMatch: 0.85 },
-  { name: 'balanced', airControl: 1.0, landingForgive: 1.0, edgeCatch: 0.35, autoLevel: 0.6, pitchMatch: 0.95 },
-  { name: 'arcade', airControl: 1.7, landingForgive: 1.35, edgeCatch: 0.0, autoLevel: 1.4, pitchMatch: 1.0 },
+  // railAssist: how much the rider's feet keep the board centred and lined up on a bar
+  // latePop: seconds after leaving the snow a pop still counts
+  // popCarry: share of a pop's push still owed when the board leaves the snow that you keep
+  { name: 'real', airControl: 0.3, landingForgive: 0.85, edgeCatch: 1.0, autoLevel: 0.0, pitchMatch: 0.85, railAssist: 0.2, railNoise: 1.0, latePop: 0.04, popCarry: 0.4 },
+  { name: 'balanced', airControl: 1.0, landingForgive: 1.0, edgeCatch: 0.35, autoLevel: 0.6, pitchMatch: 0.95, railAssist: 0.65, railNoise: 0.45, latePop: 0.11, popCarry: 0.8 },
+  { name: 'arcade', airControl: 1.7, landingForgive: 1.35, edgeCatch: 0.0, autoLevel: 1.4, pitchMatch: 1.0, railAssist: 1.0, railNoise: 0.0, latePop: 0.13, popCarry: 0.95 },
 ];
 
 export const PHYS_HZ = 120;

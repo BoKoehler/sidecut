@@ -50,7 +50,11 @@ export class Bot {
         if (this.jibD == null) this.jibD = [-11, 0, 11][Math.floor(this.rng() * 3)];
         if (Math.abs(gd - this.jibD) > 4) continue;
         this.jibGo = this.jibGo || new Map();
-        if (!this.jibGo.has(g.id)) this.jibGo.set(g.id, this.rng() < this.style - 0.2);
+        // go for it only if it can be lined up without a hard traverse
+        if (!this.jibGo.has(g.id) && s > g.a.z - 40) {
+          const dNow = c.runCoords(r.pos.x, r.pos.z).d;
+          this.jibGo.set(g.id, this.rng() < this.style - 0.2 && Math.abs(dNow - gd) < 0.15 * (g.a.z - s) + 0.5);
+        }
         if (this.jibGo.get(g.id)) { jib = g; break; }
       }
     }
@@ -73,9 +77,12 @@ export class Bot {
       const back = Math.max(0, Math.min(14, jib.a.z - s - 4));
       tx = jib.a.x - dx / L * back; tz = jib.a.z - dz / L * back;
       if (back < 3) { tx = jib.b.x + dx / L * 4; tz = jib.b.z + dz / L * 4; }
-      // ollie on: wind up, let go a beat before the start
+      // ollie on: crouch, let go a beat before the start - if lined up with it
       const lead = r.speed * 0.28 + 0.6;
-      jibPop = s > jib.a.z - lead - 5 && s < jib.a.z - lead;
+      const ax = (r.pos.x - jib.a.x) * dz / L - (r.pos.z - jib.a.z) * dx / L;   // off the line
+      const hErr = Math.abs(wrapAngle(Math.atan2(r.vel.x, r.vel.z) - Math.atan2(dx, dz)));
+      if (s > jib.a.z - lead - 5 && s < jib.a.z - lead && (this.jibPopping || (Math.abs(ax) < 0.7 && hErr < 0.2))) jibPop = true;
+      this.jibPopping = jibPop;
     } else tx = c.runPoint(tz, targetD).x;
 
     if (r.mode === MODE.RIDE || r.mode === MODE.GRIND) {
@@ -89,12 +96,14 @@ export class Bot {
       // speed check before kickers: aim for the middle of the takeoff window
       // (the ramp's climb costs some speed on the way up)
       if (k && s < k.sRamp - 6) {
-        const climb = 2 * 9.81 * (k.rise || 0);
-        const vT = Math.sqrt((k.vLo + k.vHi) / 2 * ((k.vLo + k.vHi) / 2) + climb) + 0.3;
-        const vMax = Math.sqrt((k.vHi - 0.4) * (k.vHi - 0.4) + climb);
+        // speed needed at the ramp's foot for a given lip speed (the course's
+        // own ramp model: climb, friction under the transition, drag)
+        const atFoot = (vl) => Math.sqrt((vl * vl + k.rampB) / (1 - k.rampA));
+        const vT = atFoot((k.vLo + k.vHi) / 2) + 0.3;
+        const vMax = atFoot(k.vHi - 0.4);
         if (r.speed > vMax) this.braking = true;
         if (r.speed < vT) this.braking = false;
-        if (this.braking) inp.y = -0.45;
+        if (this.braking) inp.y = -1;
         else if (r.speed < vT - 1 && this.tuck) inp.tuck = true;
       } else this.braking = false;
       if (this.tuck && !k) inp.tuck = true;
@@ -116,6 +125,10 @@ export class Bot {
         inp.x = this.ledgeTrick ? this.ledgeTrick.spin : clamp(inp.x, -0.2, 0.2);
         this.trick = this.ledgeTrick;
       }
+      // crouched for a pop: steering now winds up a spin, so only nudge the line
+      // (unless a spin is the plan)
+      if (inp.jump && !(this.tricks && this.trick && this.trick.spin)) inp.x = clamp(inp.x, -0.2, 0.2);
+      if (inp.jump) inp.y = 0;   // and holding brake would wind up a flip
     } else if (r.mode === MODE.AIR) {
       const a = r.air;
       const td = a && a.t > 0.1 ? r.predictTouchdown() : null;

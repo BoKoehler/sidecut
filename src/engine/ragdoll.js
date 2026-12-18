@@ -19,17 +19,23 @@ export class Ragdoll {
     this.n = new V3();
   }
 
-  start(joints, vel, spin, rng = Math.random) {
+  start(joints, vel, spin, rng = Math.random, course = null) {
     this.time = 0; this.settled = 0;
     const dt = 1 / 120;
+    // start above the snow (a crash can be detected a little way into it):
+    // lift the whole body, so the bones stay their length
+    let lift = 0;
+    if (course) for (let i = 0; i < JOINT_COUNT; i++) lift = Math.max(lift, course.heightAt(joints[i].x, joints[i].z) + RADIUS[i] - joints[i].y);
     for (let i = 0; i < JOINT_COUNT; i++) {
       this.p[i].copy(joints[i]);
+      this.p[i].y += lift;
       // prev = pos - v*dt  (plus a little random tumble so no two crashes match)
       const jx = (rng() - 0.5) * 0.6, jy = (rng() - 0.3) * 0.6, jz = (rng() - 0.5) * 0.6;
+      const q = this.p[i];
       this.prev[i].set(
-        joints[i].x - (vel.x + jx + spin.x * (joints[i].y - joints[0].y)) * dt,
-        joints[i].y - (vel.y + jy) * dt,
-        joints[i].z - (vel.z + jz + spin.z * (joints[i].y - joints[0].y)) * dt,
+        q.x - (vel.x + jx + spin.x * (joints[i].y - joints[0].y)) * dt,
+        q.y - (vel.y + jy) * dt,
+        q.z - (vel.z + jz + spin.z * (joints[i].y - joints[0].y)) * dt,
       );
     }
     // bones from the current pose (keeps proportions exact), plus braces
@@ -52,7 +58,10 @@ export class Ragdoll {
     let motion = 0;
     for (let i = 0; i < JOINT_COUNT; i++) {
       const a = p[i], b = prev[i];
-      const vx = (a.x - b.x) * 0.995, vy = (a.y - b.y) * 0.995, vz = (a.z - b.z) * 0.995;
+      let vx = (a.x - b.x) * 0.995, vy = (a.y - b.y) * 0.995, vz = (a.z - b.z) * 0.995;
+      // nothing in a wipeout moves faster than the rider was going
+      const v2 = vx * vx + vy * vy + vz * vz, vmax = 32 * dt;
+      if (v2 > vmax * vmax) { const k = vmax / Math.sqrt(v2); vx *= k; vy *= k; vz *= k; }
       b.copy(a);
       a.x += vx; a.y += vy - G * dt * dt; a.z += vz;
       motion += vx * vx + vy * vy + vz * vz;
@@ -72,11 +81,17 @@ export class Ragdoll {
         const a = p[i];
         const h = course.heightAt(a.x, a.z) + RADIUS[i];
         if (a.y < h) {
-          course.normalAt(a.x, a.z, this.n);
-          const pen = (h - a.y) * this.n.y;
-          a.x += this.n.x * pen; a.y += this.n.y * pen; a.z += this.n.z * pen;
-          // friction: snow grabs the tumbling body
-          const b = prev[i];
+          const n = course.normalAt(a.x, a.z, this.n), b = prev[i];
+          const pen = (h - a.y) * n.y;
+          // push out of the snow, moving the previous position too: in Verlet a
+          // correction becomes velocity, and a joint found deep in the snow (a
+          // head-first landing) would otherwise be fired out of it
+          a.x += n.x * pen; a.y += n.y * pen; a.z += n.z * pen;
+          b.x += n.x * pen; b.y += n.y * pen; b.z += n.z * pen;
+          // the snow stops motion into it...
+          const vn = (a.x - b.x) * n.x + (a.y - b.y) * n.y + (a.z - b.z) * n.z;
+          if (vn < 0) { b.x += n.x * vn; b.y += n.y * vn; b.z += n.z * vn; }
+          // ...and grabs the tumbling body
           b.x += (a.x - b.x) * 0.12; b.z += (a.z - b.z) * 0.12;
         }
       }
