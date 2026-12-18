@@ -304,7 +304,8 @@ export function trackMaterial() {
 }
 
 // Flat-colour material for UI-ish 3D bits (banners) that should not hatch.
-export function flatMaterial(color, { side = THREE.FrontSide, map = null, transparent = false } = {}) {
+// cutout: drop the texels whose alpha is below one half (a badge's corners)
+export function flatMaterial(color, { side = THREE.FrontSide, map = null, transparent = false, cutout = false } = {}) {
   const c = new THREE.Color(color);
   return new THREE.ShaderMaterial({
     uniforms: { ...shared, uColor: { value: new THREE.Vector3(c.r, c.g, c.b) }, uMap: { value: map } },
@@ -318,6 +319,7 @@ export function flatMaterial(color, { side = THREE.FrontSide, map = null, transp
       void main() {
         vec4 c = vec4(uColor, 1.0);
         ${map ? 'vec4 t = texture2D(uMap, vUv); c.rgb = mix(c.rgb, t.rgb, t.a); ' : ''}
+        ${map && cutout ? 'if (t.a < 0.5) discard;' : ''}
         float d = length(vW - cameraPosition);
         c.rgb = mix(c.rgb, uFogColor, 1.0 - exp(-d * uFogDensity));
         gl_FragColor = c;
